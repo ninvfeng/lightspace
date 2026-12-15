@@ -1,0 +1,28 @@
+{
+  "name": "lightspace",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Light Space（轻空间）：渐进式轻量 AI 工作台 — 基于本地常驻服务 + tmux，复用你现有的 AI CLI 订阅，按需接入微信与多项目 Worker",
+  "keywords": [
+    "ai",
+    "agent",
+    "workspace",
+    "tmux",
+    "cli",
+    "mcp",
+    "claude-code",
+    "antigravity",
+    "weixin"
+  ],
+  "bin": {
+    "lightspace": "./bin/lightspace"
+  },
+  "scripts": {
+    "check": "node -e \"import('node:fs').then(async fs => { const { spawnSync } = await import('node:child_process'); for (const d of ['src', 'tests', 'plugins'].filter(x => fs.existsSync(x))) { for (const f of fs.readdirSync(d).filter(x => x.endsWith('.mjs'))) { const r = spawnSync(process.execPath, ['--check', d + '/' + f], { stdio: 'inherit' }); if (r.status) process.exit(r.status); } } console.log('syntax check ok'); })\"",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

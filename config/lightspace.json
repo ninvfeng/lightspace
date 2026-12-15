@@ -1,0 +1,37 @@
+{
+  "workspace": ".",
+  "tmuxSession": "lightspace",
+  "maxWorkers": 3,
+  "proxy": "",
+  "router": {
+    "client": "agy",
+    "windowName": "router",
+    "model": null,
+    "extraArgs": [],
+    "autoCompactEnabled": true,
+    "autoCompactTokens": 120000,
+    "autoCompactCooldownMs": 600000,
+    "autoCompactTimeoutMs": 120000
+  },
+  "panel": {
+    "enabled": true,
+    "windowName": "panel",
+    "refreshMs": 1000
+  },
+  "weixin": {
+    "enabled": false,
+    "bridgeSrc": ""
+  },
+  "workerDefaults": {
+    "client": "auto",
+    "model": null
+  },
+  "modelPolicyFile": "models.json",
+  "models": {
+    "agy": ["default"],
+    "claude": ["claude-sonnet", "claude-opus"],
+    "codebuddy": ["default"],
+    "pi": ["default"]
+  },
+  "projects": []
+}

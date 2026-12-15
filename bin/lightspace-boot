@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+export HOME="${HOME:-/root}"
+export PATH="/root/.gemini/antigravity-cli/bin:/usr/local/node/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+LIGHTSPACE_BIN="$ROOT/bin/lightspace"
+INSTANCES_FILE="$ROOT/config/instances.json"
+
+# 可选：若设置了 WAIT_PROXY_HOST / WAIT_PROXY_PORT，则等待本地代理就绪（最多 30 秒）
+if [ -n "${WAIT_PROXY_HOST:-}" ] && [ -n "${WAIT_PROXY_PORT:-}" ]; then
+  for _ in $(seq 1 30); do
+    if (exec 3<>"/dev/tcp/${WAIT_PROXY_HOST}/${WAIT_PROXY_PORT}") 2>/dev/null; then
+      exec 3>&- 3<&-
+      break
+    fi
+    sleep 1
+  done
+fi
+
+# 从 config/instances.json 读取所有实例（default 优先）
+mapfile -t INSTANCES < <(
+  node -e '
+    const fs = require("node:fs");
+    const file = process.argv[1];
+    if (!fs.existsSync(file)) process.exit(0);
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    const names = Object.keys(data.instances || {});
+    const def = data.default;
+    names.sort((a, b) => (a === def ? -1 : b === def ? 1 : a.localeCompare(b)));
+    for (const n of names) console.log(n);
+  ' "$INSTANCES_FILE"
+)
+
+if [ "${#INSTANCES[@]}" -eq 0 ]; then
+  exec "$LIGHTSPACE_BIN" up
+fi
+
+FAILED=0
+for inst in "${INSTANCES[@]}"; do
+  echo "[lightspace-boot] starting instance: $inst"
+  if ! "$LIGHTSPACE_BIN" -i "$inst" up; then
+    echo "[lightspace-boot] failed to start instance: $inst" >&2
+    FAILED=1
+  fi
+done
+
+exit "$FAILED"

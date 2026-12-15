@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Light Space（轻空间）— 渐进式轻量 AI 工作台</title>
+  <meta name="description" content="Light Space 是渐进式的轻量 AI 工作台：基于本地常驻服务与 tmux，复用你现有的 AI CLI 订阅，启动后指定 Router，按需接入微信与多项目 Worker。">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="./favicon.svg" alt="Light Space">
+        <span>Light Space</span>
+        <span class="brand-tag">轻空间</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#progressive">渐进路径</a>
+        <a href="#subscriptions">复用订阅</a>
+        <a href="#features">核心特性</a>
+        <a href="#quickstart" class="keep-mobile">快速开始</a>
+        <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="pill">
+            <span class="pill-dot"></span>
+            <span>开源 · 零外部依赖 · 本地常驻 tmux 工作台</span>
+          </div>
+          <h1>
+            <span class="gradient-text">渐进式的轻量 AI 工作台</span>
+          </h1>
+          <p class="hero-desc">
+            把你已经订阅好的 AI Coding CLI 装进一个常驻 <code>tmux</code> 空间：
+            启动起来、指定一个 Router，再按需接入微信、按需挂载多项目 Worker。
+            不锁厂商、不收二次 API 费，随时回到终端原生接管。
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#quickstart">3 分钟启动</a>
+            <a class="btn btn-ghost" href="#progressive">了解渐进式架构</a>
+          </div>
+
+          <div class="cmd-chip">
+            <span>$</span>
+            <code>lightspace setup &amp;&amp; lightspace</code>
+            <button class="copy-btn" type="button" data-copy="lightspace setup && lightspace">复制</button>
+          </div>
+
+          <div class="hero-meta">
+            <span>Node.js ≥ 24</span>
+            <span>·</span>
+            <span>原生 tmux 底座</span>
+            <span>·</span>
+            <span>MIT License</span>
+          </div>
+        </div>
+
+        <div class="demo-window" aria-label="Light Space 交互演示">
+          <div class="demo-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="demo-tabs">
+              <button class="demo-tab active" type="button" data-tab="setup">setup 引导</button>
+              <button class="demo-tab" type="button" data-tab="panel">TUI 面板</button>
+              <button class="demo-tab" type="button" data-tab="weixin">微信遥控</button>
+            </div>
+          </div>
+          <div class="demo-body">
+            <div class="demo-pane active" id="pane-setup"><span class="c-accent">$ lightspace setup</span>
+
+<span class="c-green">Step 1/4 · 探测本机环境与已安装 CLI 订阅</span>
+  <span class="c-green">✓</span> Node.js v24+   <span class="c-green">✓</span> tmux 3.6
+  <span class="c-green">✓</span> Antigravity (agy)     <span class="c-dim">[Router/Worker]</span>
+  <span class="c-green">✓</span> Claude Code (claude)  <span class="c-dim">[Router/Worker]</span>
+  <span class="c-green">✓</span> Pi Agent (pi)         <span class="c-dim">[Router/Worker]</span>
+  <span class="c-green">✓</span> CodeBuddy (codebuddy) <span class="c-dim">[Worker]</span>
+
+<span class="c-green">Step 2/4 · 指定 Router（主控 CLI）</span>
+  选择 Router CLI (agy/claude/pi) [agy]: <span class="c-accent">agy</span>
+
+<span class="c-green">Step 3/4 · 复用现有订阅作为 Worker</span>
+  启用的 Worker CLI: <span class="c-accent">agy,claude,pi,codebuddy</span>
+
+<span class="c-green">Step 4/4 · 按需接入微信遥控（可跳过）</span>
+  现在启用微信接入吗？(y/N): <span class="c-accent">y</span>
+
+<span class="c-green">✓ Light Space 初始化完成！执行 `lightspace` 即可进入工作台。</span></div>
+
+            <div class="demo-pane" id="pane-panel"><span class="c-accent">┌ Light Space 轻空间 [main] ───────── [重载] [帮助] ┐</span>
+│ <span class="c-green">● Router</span>  agy (就绪 / 空闲)   上下文: 24k / 120k   │
+│ <span class="c-green">● 微信</span>    已连接 · 待投递 0   定时任务: 2 已启用   │
+├───────────────────────────────────────────────────┤
+│ <span class="c-yellow">活跃 Worker (2/3)</span>                                 │
+│  ▸ <span class="c-accent">w-webapp</span>   claude/default  [运行中 · 42s]      │
+│    实现暗色模式切换并补齐单元测试                   │
+│  ▸ <span class="c-purple">w-docs</span>     agy/default     [空闲 · 热复用]      │
+├───────────────────────────────────────────────────┤
+│ <span class="c-green">额度与调度节奏 (models.json)</span>                       │
+│  agy       ██████░░░░ 58%  健康                   │
+│  claude    ███░░░░░░░ 30%  健康                   │
+│  codebuddy ████░░░░░░ 40%  临近重置 · 优先复用     │
+<span class="c-accent">└ 1:概览  2:笔记  3:定时任务  Enter:切入窗口 ───────┘</span></div>
+
+            <div class="demo-pane" id="pane-weixin"><span class="c-dim">[微信 · 手机端]</span>
+<span class="c-accent">你:</span> 帮我看下 webapp 的测试为什么失败，顺便修好跑绿
+
+<span class="c-green">Light Space Router:</span>
+收到，已派发给 <span class="c-purple">webapp</span> Worker（模型：claude/default，任务 T018）。
+完成后我第一时间把结果发给你。
+
+<span class="c-dim">... 1 分 20 秒后，Worker 在独立 tmux 窗口完成修复并触发 Stop Hook ...</span>
+
+<span class="c-green">Light Space Router:</span>
+<span class="c-green">✓ webapp 测试已全部修复并通过（42 passed / 0 failed）</span>
+- 定位：时区解析在 UTC 环境下偏移 8 小时
+- 修改：src/date.ts + tests/date.test.ts
+- 回到电脑可运行 `lightspace attach` 查看完整终端记录</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="progressive">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Progressive Workflow</div>
+          <h2>从最小可用开始，按需逐层叠加</h2>
+          <p>不需要一开始就配置复杂的 Agent 编排图。先让一个顺手的 Router 跑起来，用到哪一步再开哪一步。</p>
+        </div>
+
+        <div class="steps-grid">
+          <article class="step-card">
+            <span class="step-num">STEP 01</span>
+            <h3>启动工作台</h3>
+            <p>运行 <code>lightspace setup</code> 自动探测本机 Node、tmux 与已安装的 AI CLI，一键生成干净配置。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-num">STEP 02</span>
+            <h3>指定一个 Router</h3>
+            <p>挑一个你最常用的 CLI 订阅作为主控 Router，常驻在 tmux 中，随时聊天、查状态或直接干活。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-num">STEP 03</span>
+            <h3>按需接入微信</h3>
+            <p>出门想随时发指令？扫码绑定微信即可双向收发文字与图片；不需要时纯终端也能完整运行。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-num">STEP 04</span>
+            <h3>挂载项目 &amp; Worker</h3>
+            <p>把多个项目目录注册进来，复杂任务自动派发到独立 Worker 窗口（同项目串行、跨项目并行）。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="subscriptions">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Bring Your Own Subscriptions</div>
+          <h2>直接复用你手头已有的 CLI 订阅</h2>
+          <p>不用额外采购 API Key，也不必把工作流锁死在单一厂商。Light Space 按任务类型与额度窗口节奏自动帮你选最合适的订阅。</p>
+        </div>
+
+        <div class="subs-grid">
+          <div class="sub-card">
+            <div class="sub-top">
+              <span class="sub-name">Antigravity (agy)</span>
+              <span class="sub-badge">Router / Worker</span>
+            </div>
+            <p>原生 Hook 与 MCP 深度集成，支持上下文自动压缩与零轮询结果回传。</p>
+          </div>
+          <div class="sub-card">
+            <div class="sub-top">
+              <span class="sub-name">Claude Code</span>
+              <span class="sub-badge">Router / Worker</span>
+            </div>
+            <p>原生 Stop Hook 回调与环境隔离，适合复杂架构重构与深度代码研发。</p>
+          </div>
+          <div class="sub-card">
+            <div class="sub-top">
+              <span class="sub-name">Pi Agent</span>
+              <span class="sub-badge">Router / Worker</span>
+            </div>
+            <p>内置精简 Worker 扩展，灵活聚合多家第三方与自建兼容模型订阅。</p>
+          </div>
+          <div class="sub-card">
+            <div class="sub-top">
+              <span class="sub-name">CodeBuddy</span>
+              <span class="sub-badge">Worker</span>
+            </div>
+            <p>高性价比轻量 Worker，日常小改动、脚本整理与高频杂活自动分流。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Built for Daily Driving</div>
+          <h2>为长期常驻而生的工程细节</h2>
+          <p>不只是跑通 Demo，而是真正每天开着不崩、能随时接管、越用越顺手的个人工作空间。</p>
+        </div>
+
+        <div class="features-grid">
+          <div class="feat-card">
+            <h3>随时原生 tmux 接管</h3>
+            <p>出门用微信遥控，回到电脑前 <code>lightspace attach</code> 秒进同一个 tmux 会话，切窗口就能看到每个 Worker 的实时输出。</p>
+          </div>
+          <div class="feat-card">
+            <h3>零污染角色隔离</h3>
+            <p>所有 MCP 与 Hook 严格按 <code>LIGHTSPACE_ROLE</code> 环境变量门控，绝不干扰你日常单独打开的 CLI 终端。</p>
+          </div>
+          <div class="feat-card">
+            <h3>安全热重载控制面</h3>
+            <p>升级代码或改配置后执行 <code>lightspace reload</code>，守护进程无缝替换并重新认领运行中的 Router 与 Worker 窗口。</p>
+          </div>
+          <div class="feat-card">
+            <h3>轻量笔记 &amp; 已拍板决定</h3>
+            <p>发 <code>/note</code> 随手记灵感；明确拍板过的规则自动沉淀，下次 Worker 遇到同类问题直接照办不反复打扰。</p>
+          </div>
+          <div class="feat-card">
+            <h3>持久化定时任务</h3>
+            <p>支持标准 5 位 Cron 周期任务与单次延迟提醒，重启不丢，可定时触发 Router、Worker 或推送图片。</p>
+          </div>
+          <div class="feat-card">
+            <h3>可插拔入站插件</h3>
+            <p>只需一个 <code>.mjs</code> 文件即可拦截特定前缀指令直接处理，零 Token 消耗、错误完全隔离。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <div class="container">
+        <div class="quickstart">
+          <div>
+            <div class="section-kicker">Quickstart</div>
+            <h2 style="margin:0 0 12px;font-size:28px;">3 分钟拥有你的轻空间</h2>
+            <p style="margin:0 0 18px;color:var(--text-muted);font-size:15px;">
+              纯 Node.js（≥ 24）+ tmux，零数据库、零 Docker、零云端中转。
+              先运行 <code>lightspace setup</code> 探测本机订阅，按提示 4 步即可启动。
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="https://github.com/ninvfeng/lightspace#readme" target="_blank" rel="noopener">阅读完整文档</a>
+              <a class="btn btn-ghost" href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub 仓库</a>
+            </div>
+          </div>
+
+          <div class="code-block">
+            <button class="copy-btn" type="button" data-copy="git clone https://github.com/ninvfeng/lightspace.git
+cd lightspace
+sudo ln -sf &quot;$(pwd)/bin/lightspace&quot; /usr/local/bin/lightspace
+lightspace setup
+lightspace">复制</button>
+<span class="c-dim"># 1. 获取代码并链接 CLI</span>
+git clone https://github.com/ninvfeng/lightspace.git
+cd lightspace
+sudo ln -sf "$(pwd)/bin/lightspace" /usr/local/bin/lightspace
+
+<span class="c-dim"># 2. 交互式向导（探测 CLI 订阅 → 选 Router → 按需接微信）</span>
+<span class="c-accent">lightspace setup</span>
+
+<span class="c-dim"># 3. 启动并进入工作台</span>
+<span class="c-green">lightspace</span>
+
+<span class="c-dim"># 随时检查环境与订阅状态</span>
+lightspace doctor</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 Light Space（轻空间）· MIT License · 本地常驻的渐进式轻量 AI 工作台</div>
+      <div class="footer-links">
+        <a href="#progressive">渐进路径</a>
+        <a href="#subscriptions">复用订阅</a>
+        <a href="#features">核心特性</a>
+        <a href="#quickstart">快速开始</a>
+        <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

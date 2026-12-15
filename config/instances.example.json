@@ -1,0 +1,6 @@
+{
+  "default": "main",
+  "instances": {
+    "main": "/home/your-user/.lightspace/instances/main"
+  }
+}

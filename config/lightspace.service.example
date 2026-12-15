@@ -1,0 +1,20 @@
+[Unit]
+Description=Light Space Multi-Instance Boot Launcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+KillMode=none
+User=your-user
+WorkingDirectory=/path/to/lightspace
+Environment=HOME=/home/your-user
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/path/to/lightspace/bin/lightspace-boot
+TimeoutStartSec=180
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

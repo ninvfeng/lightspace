@@ -1,0 +1,144 @@
+{
+  "disabledClients": [],
+  "pacing": {
+    "baseTarget": 0.15,
+    "curveExponent": 1.35,
+    "expiringThreshold": 0.6,
+    "expiringMaxBonus": 26,
+    "warmAffinityBonus": 28,
+    "warmMinFit": 70,
+    "avoidPenalty": -80,
+    "routerTurnUnits": 0.5
+  },
+  "complexityCost": {
+    "low": 1,
+    "medium": 2,
+    "high": 4
+  },
+  "pools": {
+    "agy": {
+      "label": "Antigravity (agy)",
+      "share": 40,
+      "costScale": 1,
+      "unitName": "u",
+      "windows": {
+        "5h": { "durationHours": 5, "budget": 30, "mode": "rolling" },
+        "7d": { "durationDays": 7, "budget": 180, "mode": "rolling" }
+      }
+    },
+    "claude": {
+      "label": "Claude Code",
+      "share": 35,
+      "costScale": 1,
+      "unitName": "u",
+      "windows": {
+        "5h": { "durationHours": 5, "budget": 20, "mode": "rolling" },
+        "7d": { "durationDays": 7, "budget": 120, "mode": "rolling" }
+      }
+    },
+    "codebuddy": {
+      "label": "CodeBuddy",
+      "share": 15,
+      "costScale": 5,
+      "unitName": "pts",
+      "windows": {
+        "1d": { "durationDays": 1, "budget": 100, "mode": "calendar_day" }
+      }
+    },
+    "pi": {
+      "label": "Pi Agent",
+      "share": 10,
+      "costScale": 1,
+      "unitName": "u",
+      "windows": {
+        "5h": { "durationHours": 5, "budget": 20, "mode": "rolling" }
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "agy/default",
+      "client": "agy",
+      "model": null,
+      "pool": "agy",
+      "enabled": true,
+      "priority": 100,
+      "costMultiplier": 1.0,
+      "strengths": ["important", "writing", "backend", "frontend", "frontend_small", "light", "chore", "general"],
+      "avoid": [],
+      "fit": {
+        "important": 95,
+        "writing": 95,
+        "backend": 92,
+        "frontend": 95,
+        "frontend_small": 90,
+        "light": 88,
+        "chore": 85,
+        "general": 94
+      }
+    },
+    {
+      "id": "claude/default",
+      "client": "claude",
+      "model": null,
+      "pool": "claude",
+      "enabled": true,
+      "priority": 90,
+      "costMultiplier": 1.0,
+      "strengths": ["important", "backend", "frontend", "general"],
+      "avoid": [],
+      "fit": {
+        "important": 94,
+        "writing": 90,
+        "backend": 95,
+        "frontend": 92,
+        "frontend_small": 88,
+        "light": 82,
+        "chore": 80,
+        "general": 92
+      }
+    },
+    {
+      "id": "codebuddy/default",
+      "client": "codebuddy",
+      "model": null,
+      "pool": "codebuddy",
+      "enabled": true,
+      "priority": 75,
+      "costMultiplier": 0.8,
+      "strengths": ["frontend_small", "light", "chore"],
+      "avoid": [],
+      "fit": {
+        "important": 75,
+        "writing": 78,
+        "backend": 78,
+        "frontend": 80,
+        "frontend_small": 86,
+        "light": 88,
+        "chore": 86,
+        "general": 80
+      }
+    },
+    {
+      "id": "pi/default",
+      "client": "pi",
+      "model": null,
+      "pool": "pi",
+      "enabled": true,
+      "priority": 70,
+      "costMultiplier": 0.7,
+      "strengths": ["light", "chore", "backend"],
+      "avoid": [],
+      "fit": {
+        "important": 72,
+        "writing": 74,
+        "backend": 80,
+        "frontend": 72,
+        "frontend_small": 76,
+        "light": 86,
+        "chore": 86,
+        "general": 78
+      }
+    }
+  ]
+}
