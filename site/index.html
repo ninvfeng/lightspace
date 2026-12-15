@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b11">
   <title>Light Space（轻空间）— 渐进式轻量 AI 工作台</title>
   <meta name="description" content="Light Space 是渐进式的轻量 AI 工作台：基于本地常驻服务与 tmux，复用你现有的 AI CLI 订阅，启动后指定 Router，按需接入微信与多项目 Worker。">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
@@ -24,7 +25,7 @@
         <a href="#subscriptions">复用订阅</a>
         <a href="#features">核心特性</a>
         <a href="#quickstart" class="keep-mobile">快速开始</a>
-        <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/ninvfeng/lightspace" class="keep-mobile" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
@@ -96,7 +97,7 @@
 
 <span class="c-green">✓ Light Space 初始化完成！执行 `lightspace` 即可进入工作台。</span></div>
 
-            <div class="demo-pane" id="pane-panel"><span class="c-accent">┌ Light Space 轻空间 [main] ───────── [重载] [帮助] ┐</span>
+            <div class="demo-pane demo-pane-pre" id="pane-panel"><span class="c-accent">┌ Light Space 轻空间 [main] ───────── [重载] [帮助] ┐</span>
 │ <span class="c-green">● Router</span>  agy (就绪 / 空闲)   上下文: 24k / 120k   │
 │ <span class="c-green">● 微信</span>    已连接 · 待投递 0   定时任务: 2 已启用   │
 ├───────────────────────────────────────────────────┤
@@ -251,7 +252,7 @@
               纯 Node.js（≥ 24）+ tmux，零数据库、零 Docker、零云端中转。
               先运行 <code>lightspace setup</code> 探测本机订阅，按提示 4 步即可启动。
             </p>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <div class="quickstart-cta">
               <a class="btn btn-primary" href="https://github.com/ninvfeng/lightspace#readme" target="_blank" rel="noopener">阅读完整文档</a>
               <a class="btn btn-ghost" href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub 仓库</a>
             </div>
