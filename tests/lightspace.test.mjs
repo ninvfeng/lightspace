@@ -2977,7 +2977,7 @@ test('decisions inject into Router/Worker, worker asks tagged, events + correcti
   const fakeTmux = createFakeTmux();
   const fakeWx = createFakeWeixinModules();
   const sock = join(tmpRoot, 'service-decisions.sock');
-  for (const f of ['decisions.json', 'events.jsonl']) rmSync(join(process.env.LIGHTSPACE_STATE, f), { force: true });
+  for (const f of ['decisions.json', 'events.jsonl', 'quota.json']) rmSync(join(process.env.LIGHTSPACE_STATE, f), { force: true });
   writeFileSync(join(process.env.LIGHTSPACE_STATE, 'inbox.json'), '[]');
   writeFileSync(join(process.env.LIGHTSPACE_STATE, 'tasks.json'), '[]');
 
@@ -3042,7 +3042,8 @@ test('decisions inject into Router/Worker, worker asks tagged, events + correcti
     await rpcCall('worker_turn_done', { project: 'demo', text: '已调整。' }, { socketPath: sock });
 
     // explicit model override right after an auto pick -> correction event
-    const t3 = await rpcCall('worker_send', { project: 'demo', text: '再把字号调小一点', client: 'claude', model: 'claude-opus-5-5' }, { socketPath: sock });
+    const overrideClient = t1.client === 'claude' ? 'pi' : 'claude';
+    const t3 = await rpcCall('worker_send', { project: 'demo', text: '再把字号调小一点', client: overrideClient }, { socketPath: sock });
     const why = await rpcCall('task_why', { taskId: t1.taskId }, { socketPath: sock });
     assert.equal(why.task.id, t1.taskId);
     assert.ok(why.events.some(e => e.type === 'task.created'));
@@ -3050,12 +3051,12 @@ test('decisions inject into Router/Worker, worker asks tagged, events + correcti
     const lines = readFileSync(join(process.env.LIGHTSPACE_STATE, 'events.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
     const corr = lines.find(e => e.type === 'task.corrected');
     assert.equal(corr.taskId, t3.taskId);
-    assert.equal(corr.to, 'claude/default');
+    assert.equal(corr.to, `${overrideClient}/default`);
     const pri = await rpcCall('route_priors', {}, { socketPath: sock });
     assert.equal(typeof pri.priors, 'object');
   } finally {
     await svc.close();
-    for (const f of ['decisions.json', 'events.jsonl']) rmSync(join(process.env.LIGHTSPACE_STATE, f), { force: true });
+    for (const f of ['decisions.json', 'events.jsonl', 'quota.json']) rmSync(join(process.env.LIGHTSPACE_STATE, f), { force: true });
   }
 });
 
