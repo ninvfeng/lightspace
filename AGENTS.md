@@ -35,6 +35,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 | `src/decisions.mjs` | 「已拍板决定」存储（`state/decisions.json`）：只收用户明确拍板的决定+原话，每作用域上限 15 条、supersedes 顶替；`detectWorkerAsk` 识别 Worker 提问 |
 | `src/schedules.mjs` | 定时任务（Cron / Schedules）持久化存储（`state/schedules.json`）、标准 5 位 cron 解析与时区计算、防重入调度及动作执行（`weixin_image`/`router`/`worker`） |
 | `src/panel.mjs` | tmux TUI 面板（概览、笔记、定时任务等）；与 CLI/MCP 一样，通过 Unix Socket RPC 读取和管理定时任务 |
+| `src/usage.mjs` | 读取 agy / Claude 状态栏脚本写出的 `usage-cache.json`，统一为 5h/7d 已用百分比，供面板「可用 CLI 与模型」区展示 |
 | `src/events.mjs` | 只追加事件流水（`state/events.jsonl`：task.created/finished/asked/corrected）与 `computeRoutePriors` 路由先验统计 |
 | `tests/lightspace.test.mjs` | 基于 `node:test` 的单元测试与端到端模拟测试 |
 
