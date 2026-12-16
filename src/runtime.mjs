@@ -29,8 +29,22 @@ export function atomicWriteFileSync(filePath, content, { mode = 0o600 } = {}) {
   }
 }
 
+// Per-user Light Space home (instances registry + default instance dirs).
+export function lightspaceUserHome(env = process.env) {
+  return resolve(env.LIGHTSPACE_USER_HOME || join(homedir(), '.lightspace'));
+}
+
+// Registry lookup order: explicit env → legacy in-repo `config/instances.json` (existing installs)
+// → per-user `~/.lightspace/instances.json` (default for new installs; works for read-only/global installs).
 export function instancesRegistryPath(env = process.env) {
-  return resolve(env.LIGHTSPACE_INSTANCES_FILE || join(ROOT, 'config', 'instances.json'));
+  if (env.LIGHTSPACE_INSTANCES_FILE) return resolve(env.LIGHTSPACE_INSTANCES_FILE);
+  const legacy = join(ROOT, 'config', 'instances.json');
+  if (existsSync(legacy)) return legacy;
+  return join(lightspaceUserHome(env), 'instances.json');
+}
+
+export function defaultInstanceDir(name, env = process.env) {
+  return join(lightspaceUserHome(env), 'instances', name);
 }
 
 export function loadInstancesRegistry(filePath = instancesRegistryPath()) {

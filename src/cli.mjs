@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   cleanEnv,
+  defaultInstanceDir,
   loadConfig,
   loadInstancesRegistry,
   paths,
@@ -22,9 +22,17 @@ import {
   DEFAULT_WEIXIN_BRIDGE_SRC,
   logoutWeixinAccount,
   renderQrTerminal,
+  resolveWeixinStateDir,
   runWeixinQRLogin,
 } from './weixin.mjs';
-import { detectEnvironment, formatDoctorReport, runSetupWizard } from './setup.mjs';
+import {
+  blockingIssues,
+  detectEnvironment,
+  enableWeixinInConfig,
+  formatDoctorReport,
+  isFirstRun,
+  runSetupWizard,
+} from './setup.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -298,7 +306,7 @@ async function handleWeixinLogin() {
   const p = paths();
   const cfg = loadConfig();
   const bridgeSrc = cfg.weixin?.bridgeSrc || DEFAULT_WEIXIN_BRIDGE_SRC;
-  const stateDir = cfg.weixin?.stateDir || null;
+  const stateDir = resolveWeixinStateDir(cfg, p);
   const instLabel = cfg.instanceName || p.instance || 'default';
 
   console.log(`正在为实例 [${instLabel}] 发起微信扫码登录...`);
@@ -322,12 +330,16 @@ async function handleWeixinLogin() {
   if (!res.connected) {
     throw new Error(res.message || '微信登录未完成');
   }
+  if (enableWeixinInConfig(p.config)) {
+    console.log(`已在 ${p.config} 中开启微信接入（weixin.enabled = true）。`);
+  }
 
   const running = await isRunning();
   if (running) {
+    await rpcCall('reload_config').catch(() => {});
     const wx = await rpcCall('weixin_status', { action: 'reconnect' }).catch(err => ({ connected: false, lastError: err.message }));
     if (wx.connected) {
-      console.log(`已自动连接运行中的服务 (${wx.accountId})。`);
+      console.log(`已自动连接运行中的服务 (${wx.accountId})。现在就去微信「ClawBot」对话里发一句「你好」试试吧。`);
     } else {
       console.log(`登录已保存，但服务暂未连接微信：${wx.lastError || '请检查日志'}`);
     }
@@ -335,6 +347,58 @@ async function handleWeixinLogin() {
     const hint = p.instance ? `lightspace -i ${p.instance} up` : 'lightspace up';
     console.log(`微信凭证已保存，运行 \`${hint}\` 即可启动服务并连接微信。`);
   }
+}
+
+function parseSetupArgs(rest, parsed) {
+  const opts = {
+    yes: false,
+    instanceName: parsed.instance || null,
+    dir: parsed.home || null,
+    workspace: null,
+    routerClient: null,
+    workers: null,
+    setDefault: true,
+    weixin: null,
+    start: null,
+    force: false,
+  };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--yes' || a === '-y') { opts.yes = true; continue; }
+    if ((a === '--name' || a === '--instance') && rest[i + 1]) { opts.instanceName = rest[++i]; continue; }
+    if ((a === '--dir' || a === '--home') && rest[i + 1]) { opts.dir = rest[++i]; continue; }
+    if (a === '--workspace' && rest[i + 1]) { opts.workspace = rest[++i]; continue; }
+    if (a === '--router' && rest[i + 1]) { opts.routerClient = rest[++i]; continue; }
+    if (a === '--workers' && rest[i + 1]) { opts.workers = rest[++i].split(',').map(x => x.trim()).filter(Boolean); continue; }
+    if (a === '--no-default') { opts.setDefault = false; continue; }
+    if (a === '--weixin') { opts.weixin = true; continue; }
+    if (a === '--no-weixin') { opts.weixin = false; continue; }
+    if (a === '--start') { opts.start = true; continue; }
+    if (a === '--no-start') { opts.start = false; continue; }
+    if (a === '--force') { opts.force = true; continue; }
+  }
+  return opts;
+}
+
+async function runSetupCommand(rest, parsed, { attachAfterStart = true } = {}) {
+  const opts = parseSetupArgs(rest, parsed);
+  const res = await runSetupWizard(opts);
+  if (!res.start) return res;
+  // Point this process at the new instance, then start (and attach when interactive).
+  process.env.LIGHTSPACE_INSTANCE = res.instance;
+  process.env.LIGHTSPACE_HOME = res.dir;
+  delete process.env.LIGHTSPACE_STATE;
+  delete process.env.LIGHTSPACE_CONFIG;
+  delete process.env.LIGHTSPACE_SOCKET;
+  console.log('正在启动 Light Space（首次启动主 Agent 可能需要几十秒）...');
+  await startService();
+  const st = await rpcCall('status');
+  printHumanStatus(st);
+  if (attachAfterStart && process.stdin.isTTY && process.stdout.isTTY) {
+    const targetWin = st.panel?.enabled ? st.panel.windowName : st.router?.windowName;
+    attachTmux(st.service.tmuxSession, targetWin);
+  }
+  return res;
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -357,36 +421,42 @@ export async function main(argv = process.argv.slice(2)) {
 
   if (cmd === '-h' || cmd === '--help' || cmd === 'help') {
     console.log([
-      'Light Space 轻空间（渐进式轻量 AI 工作台：本地常驻服务 + tmux 原生通信）',
+      'Light Space 轻空间 —— 一个入口（主 Agent + 微信 ClawBot）驱动你已有的 AI CLI 完成大部分工作',
+      '',
+      '快速开始：',
+      '  lightspace setup           一步初始化：检查环境 → 选主 Agent → 扫码绑微信 → 启动（等同 lightspace init）',
+      '  lightspace                 启动并进入工作台（首次运行会自动进入 setup）',
+      '  lightspace doctor [--json] 环境体检：Node / tmux / 已装 CLI 与登录状态 / 微信，给出可执行的修复命令',
+      '',
+      '日常使用：',
+      '  lightspace send <文本>     给主 Agent 发消息（与微信消息同一入口；/note <内容> 仅做笔记）',
+      '  lightspace attach          进入 tmux 工作台（panel 面板 / router 主 Agent / w-<项目> Worker）',
+      '  lightspace status [--json] 查看服务、主 Agent、微信、项目与任务状态',
+      '  lightspace weixin bind     扫码绑定微信 ClawBot（也可用 lightspace login）',
+      '  lightspace weixin [sub]    微信管理：status / bind / logout / connect / disconnect',
+      '  lightspace projects        查看已注册项目（也可直接让主 Agent 帮你注册）',
+      '  lightspace logs            查看服务日志末尾',
+      '',
+      '服务管理：',
+      '  lightspace up [--attach]   后台启动常驻服务        lightspace down     停止服务并释放微信锁',
+      '  lightspace reload          安全热重启控制面（保留 tmux 会话、Router 上下文与运行中的 Worker）',
+      '  lightspace restart [--cold] 重启服务（默认热重启；--cold 重建 tmux 会话）',
+      '  lightspace reload-config   热加载 lightspace.json',
+      '  lightspace panel           确保面板运行并切入 panel 窗口',
+      '',
+      '进阶：',
+      '  lightspace instances       查看本机所有实例          lightspace init <名称> [--dir --workspace --tmux --default] 快速创建额外实例',
+      '  lightspace quota [sub]     模型额度节奏（quota / set / reset / test）',
+      '  lightspace schedules [sub] 定时任务（list / run / enable / disable / delete <id>）',
+      '  lightspace notes [sub]     轻量笔记（add / edit / delete / archive / unarchive）',
+      '  lightspace decisions [sub] 已拍板决定（add <规则> [--quote 原话] [--dont] [--scope 项目] / delete <id>）',
+      '  lightspace why [任务ID]    溯源一次派发为何选这个模型；不带参数看已学到的路由先验',
       '',
       '全局选项：',
-      '  -i, --instance <名称>    指定实例名（如 main / work，默认读取 config/instances.json 的 default）',
-      '  --home <目录>            直接指定实例目录（包含 lightspace.json 与 state/）',
+      '  -i, --instance <名称>      指定实例（默认使用注册表中的 default 实例）',
+      '  --home <目录>              直接指定实例目录（包含 lightspace.json 与 state/）',
       '',
-      '用法：',
-      '  lightspace setup [--yes]   交互式上手向导（探测 CLI 订阅 → 选 Router → 按需接微信 → 添项目）',
-      '  lightspace doctor [--json] 环境与 CLI 订阅体检（Node / tmux / 已装 CLI / 配置 / 微信）',
-      '  lightspace                 确保服务已启动并默认进入 panel 窗口（等同 up + attach）',
-      '  lightspace up [--attach]   后台启动常驻服务（tmux panel + router + 微信）',
-      '  lightspace down            优雅停止服务并释放微信锁',
-      '  lightspace reload          安全热重启所有运行中实例的控制面与面板（加 -i <名称> 仅重启指定实例）',
-      '  lightspace restart [--cold] 重启服务（默认安全热重启；加 --cold 销毁并重建 tmux）',
-      '  lightspace reload-config   热重新加载 lightspace.json 配置（无需重启）',
-      '  lightspace attach          进入 TUI 面板（按 3 打开定时任务）',
-      '  lightspace panel           确保面板窗口运行并直接切入 panel',
-      '  lightspace status [--json] 查看服务、微信、Router 与任务状态',
-      '  lightspace login           在终端扫码绑定当前实例的微信账号',
-      '  lightspace weixin [subcmd] 管理当前实例微信（status / login / logout / connect / disconnect）',
-      '  lightspace instances       查看本机所有已注册 Light Space 实例及运行状态',
-      '  lightspace init <name>     初始化并注册新实例（--dir <目录> --workspace <工作目录> --tmux <会话名>）',
-      '  lightspace quota [subcmd]  查看/校准模型额度节奏（quota / quota set / quota reset / quota test）',
-      '  lightspace schedules [cmd] 管理定时任务（list / run <id> / enable <id> / disable <id> / delete <id>）',
-      '  lightspace send <文本>     通过入站队列向 Router 发送一条消息（/note <内容> 仅做笔记）',
-      '  lightspace notes [subcmd]  管理轻量笔记（notes [--archived|--all] / add / edit / delete / archive / unarchive）',
-      '  lightspace decisions [sub]  已拍板决定（decisions / decisions add <规则> [--quote 原话] [--dont] [--scope 项目] [--replace D001] / decisions delete <id>）',
-      '  lightspace why [任务ID]    溯源某次派发（为什么选这个模型、结果与纠正）；不带参数看已学到的路由先验',
-      '  lightspace projects        查看已注册项目列表',
-      '  lightspace logs            查看服务日志末尾',
+      '文档：docs/getting-started.md · docs/architecture.md · docs/extending.md',
     ].join('\n'));
     return;
   }
@@ -395,26 +465,25 @@ export async function main(argv = process.argv.slice(2)) {
     const report = detectEnvironment();
     if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
     else console.log(formatDoctorReport(report));
+    if (blockingIssues(report).length) process.exitCode = 1;
     return;
   }
 
-  if (cmd === 'setup') {
-    let yes = false;
-    let name = parsed.instance || null;
-    let dir = parsed.home || null;
-    let workspace = null;
-    let routerClient = null;
-    let setDefault = true;
-    for (let i = 0; i < rest.length; i++) {
-      const a = rest[i];
-      if (a === '--yes' || a === '-y') { yes = true; continue; }
-      if ((a === '--name' || a === '--instance') && rest[i + 1]) { name = rest[++i]; continue; }
-      if ((a === '--dir' || a === '--home') && rest[i + 1]) { dir = rest[++i]; continue; }
-      if (a === '--workspace' && rest[i + 1]) { workspace = rest[++i]; continue; }
-      if (a === '--router' && rest[i + 1]) { routerClient = rest[++i]; continue; }
-      if (a === '--no-default') { setDefault = false; continue; }
+  const wantsWizard = cmd === 'setup'
+    || (cmd === 'init' && (!rest[0] || rest[0].startsWith('-')) && !rest.includes('--dir') && !rest.includes('--home'));
+  if (wantsWizard) {
+    await runSetupCommand(rest, parsed);
+    return;
+  }
+
+  // First run: no instance registered anywhere → guide through setup instead of silently
+  // starting an unconfigured default instance.
+  if ((cmd === 'tui' || cmd === 'attach' || cmd === 'up' || cmd === 'start') && isFirstRun()) {
+    if (!process.stdin.isTTY) {
+      throw new Error('尚未初始化 Light Space：请先运行 `lightspace setup`（非交互环境可用 `lightspace setup --yes`）');
     }
-    await runSetupWizard({ yes, instanceName: name, dir, workspace, routerClient, setDefault });
+    console.log('首次使用 Light Space，先花 1 分钟完成初始化：');
+    await runSetupCommand([], parsed, { attachAfterStart: cmd !== 'up' && cmd !== 'start' });
     return;
   }
 
@@ -471,7 +540,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (cmd === 'init') {
     const name = rest[0];
     if (!name || name.startsWith('-')) {
-      throw new Error('用法：lightspace init <实例名> [--dir <实例目录>] [--workspace <工作目录>] [--tmux <会话名>] [--default]');
+      throw new Error('用法：lightspace init <实例名> [--dir <实例目录>] [--workspace <工作目录>] [--tmux <会话名>] [--default]（交互式初始化请用 lightspace setup）');
     }
     let dir = null;
     let workspace = null;
@@ -486,7 +555,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (a === '--default') { setDefault = true; continue; }
       if (a === '--force') { force = true; continue; }
     }
-    const instDir = resolve(dir || join(homedir(), '.lightspace', 'instances', name));
+    const instDir = resolve(dir || defaultInstanceDir(name));
     const wsDir = resolve(workspace || instDir);
     const session = tmuxSession || `lightspace-${name}`;
     mkdirSync(instDir, { recursive: true });
@@ -506,6 +575,7 @@ export async function main(argv = process.argv.slice(2)) {
           bridgeSrc: DEFAULT_WEIXIN_BRIDGE_SRC,
           stateDir: join(instDir, 'state', 'weixin'),
         },
+        plugins: { enabled: [], dir: [] },
         workerDefaults: { client: 'auto', model: null },
         projects: [],
       };
@@ -517,7 +587,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(`  配置文件 : ${cfgPath}`);
     console.log(`  工作目录 : ${wsDir}`);
     console.log(`  tmux会话 : ${session}`);
-    console.log(`\n下一步：运行 \`lightspace -i ${name} up\` 启动工作台（如需接入微信，可再运行 \`lightspace -i ${name} login\`）。`);
+    console.log(`\n下一步：运行 \`lightspace -i ${name}\` 启动并进入工作台；接入微信运行 \`lightspace -i ${name} weixin bind\`。`);
     return;
   }
 
@@ -528,7 +598,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   if (cmd === 'weixin') {
     const sub = rest[0] || 'status';
-    if (sub === 'login') {
+    if (sub === 'login' || sub === 'bind') {
       await handleWeixinLogin();
       return;
     }
@@ -540,7 +610,7 @@ export async function main(argv = process.argv.slice(2)) {
       const cfg = loadConfig();
       const res = await logoutWeixinAccount({
         bridgeSrc: cfg.weixin?.bridgeSrc || DEFAULT_WEIXIN_BRIDGE_SRC,
-        stateDir: cfg.weixin?.stateDir || null,
+        stateDir: resolveWeixinStateDir(cfg, paths()),
         accountId: rest[1] || null,
       });
       console.log(res.removed.length ? `已退出微信账号：${res.removed.join(', ')}` : '当前实例没有已登录的微信账号');
@@ -559,7 +629,7 @@ export async function main(argv = process.argv.slice(2)) {
       return;
     }
     const cfg = loadConfig();
-    const stateDir = cfg.weixin?.stateDir || null;
+    const stateDir = resolveWeixinStateDir(cfg, paths());
     const accounts = stateDir ? createLocalWeixinStore(stateDir).getLoggedInAccounts() : [];
     console.log(JSON.stringify({
       running: false,

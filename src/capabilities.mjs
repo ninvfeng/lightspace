@@ -2,18 +2,14 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
+import { homedir } from 'node:os';
+import { CLIENT_IDS, getClientAdapter } from './clients.mjs';
 import { findBin } from './runtime.mjs';
 
 const execFileAsync = promisify(execFile);
 
-export const SUPPORTED_CLIENTS = ['agy', 'claude', 'codebuddy', 'pi'];
-
-const ENV_BIN_MAP = {
-  agy: 'LIGHTSPACE_AGY_BIN',
-  claude: 'LIGHTSPACE_CLAUDE_BIN',
-  codebuddy: 'LIGHTSPACE_CODEBUDDY_BIN',
-  pi: 'LIGHTSPACE_PI_BIN',
-};
+// Derived from the client adapter registry (src/clients.mjs).
+export const SUPPORTED_CLIENTS = CLIENT_IDS;
 
 function isExecutable(filePath) {
   if (!filePath || !existsSync(filePath)) return false;
@@ -26,13 +22,13 @@ function isExecutable(filePath) {
 }
 
 export function resolveExecutable(name, env = process.env) {
-  const overrideKey = ENV_BIN_MAP[name];
-  const override = overrideKey ? env[overrideKey] : null;
+  const adapter = getClientAdapter(name);
+  const override = adapter?.binEnv ? env[adapter.binEnv] : null;
   if (override) {
     if (isAbsolute(override)) return isExecutable(override) ? override : null;
   }
 
-  const candidate = findBin(name);
+  const candidate = findBin(name, adapter ? adapter.binCandidates(homedir()) : []);
   if (isAbsolute(candidate) && isExecutable(candidate)) return candidate;
 
   const pathDirs = String(env.PATH || '').split(delimiter).filter(Boolean);

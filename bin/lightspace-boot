@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-export HOME="${HOME:-/root}"
-export PATH="/root/.gemini/antigravity-cli/bin:/usr/local/node/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# Boot-time launcher (e.g. systemd oneshot): starts every registered Light Space instance.
+# Service managers run with a minimal PATH, so prepend the usual per-user CLI install locations.
+export HOME="${HOME:-$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)}"
+export PATH="$HOME/.local/bin:$HOME/.gemini/antigravity-cli/bin:$HOME/.npm-global/bin:/usr/local/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 
 SOURCE="${BASH_SOURCE[0]}"
 while [ -L "$SOURCE" ]; do
@@ -12,7 +14,6 @@ while [ -L "$SOURCE" ]; do
 done
 ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
 LIGHTSPACE_BIN="$ROOT/bin/lightspace"
-INSTANCES_FILE="$ROOT/config/instances.json"
 
 # 可选：若设置了 WAIT_PROXY_HOST / WAIT_PROXY_PORT，则等待本地代理就绪（最多 30 秒）
 if [ -n "${WAIT_PROXY_HOST:-}" ] && [ -n "${WAIT_PROXY_PORT:-}" ]; then
@@ -25,18 +26,16 @@ if [ -n "${WAIT_PROXY_HOST:-}" ] && [ -n "${WAIT_PROXY_PORT:-}" ]; then
   done
 fi
 
-# 从 config/instances.json 读取所有实例（default 优先）
+# 读取实例注册表（与 CLI 同一解析逻辑：LIGHTSPACE_INSTANCES_FILE → config/instances.json → ~/.lightspace/instances.json），default 优先
 mapfile -t INSTANCES < <(
-  node -e '
-    const fs = require("node:fs");
-    const file = process.argv[1];
-    if (!fs.existsSync(file)) process.exit(0);
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    const names = Object.keys(data.instances || {});
-    const def = data.default;
-    names.sort((a, b) => (a === def ? -1 : b === def ? 1 : a.localeCompare(b)));
+  node --input-type=module -e '
+    const { pathToFileURL } = await import("node:url");
+    const { loadInstancesRegistry } = await import(pathToFileURL(process.argv[1]).href);
+    const reg = loadInstancesRegistry();
+    const names = Object.keys(reg.instances);
+    names.sort((a, b) => (a === reg.default ? -1 : b === reg.default ? 1 : a.localeCompare(b)));
     for (const n of names) console.log(n);
-  ' "$INSTANCES_FILE"
+  ' "$ROOT/src/runtime.mjs"
 )
 
 if [ "${#INSTANCES[@]}" -eq 0 ]; then

@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b11">
+  <title>架构与设计理念 — Light Space（轻空间）</title>
+  <meta name="description" content="Light Space 的设计理念与架构：一个入口、复用订阅、原生 CLI、零侵入、稳定常驻、渐进可扩展。一条消息如何从微信流转到项目 Worker 再回来。">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="./">
+        <img src="./favicon.svg" alt="Light Space">
+        <span>Light Space</span>
+        <span class="brand-tag">轻空间</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#principles">设计理念</a>
+        <a href="#journey">消息旅程</a>
+        <a href="#extend">扩展</a>
+        <a href="./#quickstart" class="keep-mobile">快速开始</a>
+        <a href="https://github.com/ninvfeng/lightspace" class="keep-mobile" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-kicker">Architecture &amp; Philosophy</div>
+        <h1 class="page-title">把入口收敛成一个，<span class="gradient-text">把能力交给原生 CLI</span></h1>
+        <p class="hero-desc page-desc">
+          Light Space 不重造 Agent，也不调用模型 API。它是一个本地常驻的调度层：
+          收集你从各处发来的消息，交给一个主 Agent 决策，再把任务分派给各项目里原生运行的 AI CLI，
+          最后把结果送回你说话的地方。
+        </p>
+      </div>
+    </section>
+
+    <section id="principles">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Principles</div>
+          <h2>六条设计理念</h2>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card">
+            <h3>一个入口，而不是一堆窗口</h3>
+            <p>微信、终端、定时任务、Worker 回报，都进入同一个持久化队列，由同一个主 Agent 处理。你不必记住哪个项目开在哪个窗口。</p>
+          </div>
+          <div class="feat-card">
+            <h3>复用订阅，而不是重新买 API</h3>
+            <p>直接驱动你本机已登录的 Claude Code、Antigravity、CodeBuddy、Pi。没有中转服务器，没有额外账单，不锁定厂商。</p>
+          </div>
+          <div class="feat-card">
+            <h3>原生 CLI，而不是重造 Agent</h3>
+            <p>所有 Agent 都是原汁原味的 TUI。CLI 的新能力自动可用；<code>lightspace attach</code> 进去看到的就是真实现场，可随时接管。</p>
+          </div>
+          <div class="feat-card">
+            <h3>零侵入、零污染</h3>
+            <p>MCP 与 Hook 按角色门控，只在 Light Space 启动的窗口里生效；Worker 零工具、零提示词注入，不占它们的上下文。</p>
+          </div>
+          <div class="feat-card">
+            <h3>稳定常驻，而不是跑个 Demo</h3>
+            <p>单实例锁、看护进程自恢复、安全热重启不丢会话、队列落盘、微信独占锁、上下文自动压缩。</p>
+          </div>
+          <div class="feat-card">
+            <h3>渐进且可扩展</h3>
+            <p>先让一个主 Agent 跑起来；需要时再绑微信、注册项目、加 Worker、写插件、调模型策略。每一层都可选。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="overview">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Overview</div>
+          <h2>整体结构</h2>
+          <p>一个本地服务 + 一个 tmux 会话。服务负责「调度与传话」，tmux 里跑的是真实的 CLI。</p>
+        </div>
+        <div class="arch">
+          <div class="arch-row arch-inputs">
+            <span class="arch-chip">微信 ClawBot</span><span class="arch-chip">终端 lightspace send</span><span class="arch-chip">定时任务</span>
+          </div>
+          <div class="arch-arrow">▼</div>
+          <div class="arch-box arch-service">
+            <div class="arch-title">Light Space Service <small>本地常驻 · Unix Socket JSON-RPC</small></div>
+            <div class="arch-flow"><span>入站插件链</span>→<span>持久化队列</span>→<span>主 Agent 投递（空闲时注入）</span></div>
+            <div class="arch-flow"><span>Worker 调度：同项目串行 · 跨项目并行 · 额度感知选型</span></div>
+            <div class="arch-flow"><span>笔记</span><span>已拍板决定</span><span>定时任务</span><span>事件流水</span><span>安全热重载</span></div>
+          </div>
+          <div class="arch-arrow arch-arrow-2"><span class="c-yellow">▼ tmux 注入</span><span class="c-green">▲ 原生 Hook / 扩展回传</span></div>
+          <div class="arch-box arch-tmux">
+            <div class="arch-title">tmux 会话 lightspace-&lt;实例&gt;</div>
+            <div class="arch-windows">
+              <div class="arch-win"><b>panel</b><span>实时面板：状态 / 任务 / 笔记 / 定时任务</span></div>
+              <div class="arch-win arch-router"><b>router</b><span>主 Agent：claude 或 agy（MCP 工具 + Hook）</span></div>
+              <div class="arch-win arch-worker"><b>w-&lt;项目&gt;</b><span>Worker：agy / claude / codebuddy / pi（零 MCP）</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="journey">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Message Journey</div>
+          <h2>一条消息的旅程</h2>
+          <p>你在微信里说：「帮我修一下 app 的登录 bug」。</p>
+        </div>
+        <ol class="timeline">
+          <li><strong>入站</strong>内置 iLink 桥接长轮询收到消息（零依赖，凭证存放在实例私有目录）。</li>
+          <li><strong>拦截</strong>先过内建指令（/help、/new、/compact、/note），再过入站插件链——插件可直接回复，完全不进主 Agent。</li>
+          <li><strong>排队</strong>写入落盘队列，重启不丢；服务确认主 Agent 输入框空闲后通过 tmux 注入。</li>
+          <li><strong>决策</strong>主 Agent 判断这是 app 项目的研发任务，调用 MCP 工具 <code>space_send</code>。</li>
+          <li><strong>调度</strong>按 <code>models.json</code> 的能力评分与各订阅额度节奏选出 CLI/模型，复用或拉起 <code>w-app</code> 窗口，附上相关「已拍板决定」后注入任务。</li>
+          <li><strong>回传</strong>Worker 回合结束时由 CLI 原生回调（Claude / agy Stop Hook、Pi 扩展）把最终回复推回服务；没有原生回调的客户端由屏幕状态轮询兜底。</li>
+          <li><strong>汇报</strong>主 Agent 整理结果并回复，Stop Hook 把它推送到微信，附上本次派发使用的模型。</li>
+        </ol>
+        <p class="note">Worker 遇到需要决定的问题时，先交给主 Agent：能依据「已拍板决定」自行判断的直接回 Worker 继续；涉及删数据、花钱、对外发消息等红线才转问你。</p>
+      </div>
+    </section>
+
+    <section id="roles">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Roles &amp; Isolation</div>
+          <h2>角色与隔离</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead><tr><th>角色</th><th>MCP 工具</th><th>Hook</th><th>定位</th></tr></thead>
+            <tbody>
+              <tr><td><code>router</code></td><td>7 个：派活、看 Worker、状态、笔记、拍板决定、定时任务、发文件到微信</td><td>注入指引 · 上报忙碌 · 回传回复</td><td>统一任务入口</td></tr>
+              <tr><td><code>worker</code></td><td>0 个</td><td>仅回传最终回复</td><td>专注干活，零上下文开销</td></tr>
+              <tr><td>未设置</td><td>0 个</td><td>立即返回</td><td>你平时单独用的 CLI 不受影响</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead><tr><th>CLI</th><th>主 Agent</th><th>Worker</th><th>回传机制</th></tr></thead>
+            <tbody>
+              <tr><td>Claude Code</td><td>完整（窗口级 MCP + Hook）</td><td>✓</td><td>Stop Hook</td></tr>
+              <tr><td>Antigravity</td><td>完整（MCP + Hook + 自动压缩）</td><td>✓</td><td>Stop Hook</td></tr>
+              <tr><td>Pi</td><td>基础（终端对话）</td><td>✓</td><td>turn_end 扩展</td></tr>
+              <tr><td>CodeBuddy</td><td>—</td><td>✓</td><td>屏幕状态轮询</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="reliability">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Reliability</div>
+          <h2>为「每天开着」而设计</h2>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card"><h3>稳态内核</h3><p><code>flock</code> 单实例锁 + 看护进程：热重启零退避拉起，异常崩溃指数退避自恢复并带熔断。</p></div>
+          <div class="feat-card"><h3>安全热重启</h3><p>先语法预检与沙盒自检，失败即拦截；通过后只替换控制面，tmux 会话、主 Agent 上下文与运行中的 Worker 全部保留。</p></div>
+          <div class="feat-card"><h3>落盘与去重</h3><p>队列、任务、笔记、定时任务原子写入；回复按会话与步骤去重，网络重试不会重复推送。</p></div>
+          <div class="feat-card"><h3>上下文管理</h3><p>主 Agent 达到阈值自动触发原生压缩，只在输入框空白且空闲时提交，期间消息继续入队。</p></div>
+          <div class="feat-card"><h3>多实例隔离</h3><p>一台机器可运行多个实例：独立配置、独立微信账号、独立 tmux 会话与状态目录。</p></div>
+          <div class="feat-card"><h3>越用越懂你</h3><p>事件流水统计各模型在各类任务上的不良率，修正自动选型；用户明确拍板的规则沉淀为「已拍板决定」。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="extend">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Extensibility</div>
+          <h2>四个扩展点</h2>
+          <p>按改动成本从低到高。详见 <a href="https://github.com/ninvfeng/lightspace/blob/main/docs/extending.md" target="_blank" rel="noopener">扩展开发文档</a>。</p>
+        </div>
+        <div class="features-grid features-4">
+          <div class="feat-card"><h3>模型策略</h3><p>编辑 <code>models.json</code>：额度池、能力评分、避免清单，决定哪个模型干哪类活。</p></div>
+          <div class="feat-card"><h3>入站插件</h3><p>一个 <code>.mjs</code> 文件拦截微信快捷指令，直接回复、零 Token；可受控派发 Worker。</p></div>
+          <div class="feat-card"><h3>主 Agent 工具</h3><p>用 CLI 原生方式给主 Agent 加 MCP / Skill，Light Space 不做二次封装。</p></div>
+          <div class="feat-card"><h3>客户端适配器</h3><p>在 <code>src/clients.mjs</code> 加一个适配器：安装引导、登录检测、启动命令，即可接入新 CLI。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="container">
+        <div class="quickstart">
+          <div>
+            <h2 class="cta-title">准备好了？</h2>
+            <p class="cta-desc">三步上手：安装、<code>lightspace setup</code>、说一句话。</p>
+            <div class="quickstart-cta">
+              <a class="btn btn-primary" href="./#quickstart">快速开始</a>
+              <a class="btn btn-ghost" href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub 仓库</a>
+            </div>
+          </div>
+          <div class="code-block"><button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash">复制</button>curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash
+<span class="c-accent">lightspace setup</span>
+<span class="c-green">lightspace send "你好，介绍一下你能做什么"</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 Light Space（轻空间）· MIT License</div>
+      <div class="footer-links">
+        <a href="./">首页</a>
+        <a href="./#quickstart">快速开始</a>
+        <a href="https://github.com/ninvfeng/lightspace/tree/main/docs" target="_blank" rel="noopener">文档</a>
+        <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

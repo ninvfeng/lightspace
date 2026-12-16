@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { reloadService } from './cli.mjs';
 import { rpcCall } from './client.mjs';
 import { categoryLabel, NOTE_CATEGORIES, normalizeCategory, normalizeTags } from './notes.mjs';
-import { loadConfig } from './runtime.mjs';
+import { loadConfig, paths } from './runtime.mjs';
 import { readUsage } from './usage.mjs';
-import { renderQrTerminal, runWeixinQRLogin } from './weixin.mjs';
+import { renderQrTerminal, resolveWeixinStateDir, runWeixinQRLogin } from './weixin.mjs';
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -1979,7 +1979,7 @@ export async function runPanel() {
     try {
       const res = await runWeixinQRLogin({
         bridgeSrc: cfg.weixin?.bridgeSrc,
-        stateDir: cfg.weixin?.stateDir || null,
+        stateDir: resolveWeixinStateDir(cfg, paths()),
         signal: ac.signal,
         onQRCode: url => {
           if (ac.signal.aborted || state.modal !== modal) return;

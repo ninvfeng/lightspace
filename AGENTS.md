@@ -11,7 +11,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 
 ## 2. 技术栈与目录结构
 
-- **运行环境**：Node.js `>=24.0.0`，纯 ESM（`.mjs`），**零第三方 npm 依赖**（依赖 Node 24 原生 TS strip 直接加载 `pi-weixin-bridge` 的 `.ts` 模块）。
+- **运行环境**：Node.js `>=24.0.0`，纯 ESM（`.mjs`），**零第三方 npm 依赖**。微信桥接默认使用内置的 `src/weixin-ilink.mjs`；仅当配置了 `weixin.bridgeSrc`（或 `LIGHTSPACE_WEIXIN_BRIDGE`）时才用 Node 原生 TS strip 加载外部 `pi-weixin-bridge` 的 `.ts` 模块。
 - **单实例与稳态内核**：`cli.mjs` 通过 `flock -n state/service.lock` 拉起极简内核 `src/supervisor.mjs`，由其看护控制面 `src/service.mjs`（热重启退出码 `75` 零退避无缝拉起，异常崩溃指数退避自恢复并带熔断）；控制面使用 Unix Domain Socket（`/tmp/lightspace-<uid>-<hash>/service.sock`，权限 `0600`）传输换行分隔 JSON-RPC，`client.mjs` 对瞬时断连自带短退避重试。
 
 | 路径 | 职责 |
@@ -22,14 +22,17 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 | `src/supervisor.mjs` | 极简稳态内核（持有 `flock`，看护 `service.mjs` 无缝热重启与崩溃退避自恢复） |
 | `src/service.mjs` | 常驻控制面：管理 tmux 窗口认领/生命周期、持久化入站队列、微信桥接、Worker 调度、配置热加载与 JSON-RPC 服务 |
 | `src/client.mjs` | Unix Socket JSON-RPC 客户端（`rpcCall`），供 CLI / MCP / Hook / Pi 扩展共用 |
-| `src/runtime.mjs` | 路径解析、配置合并、`cleanEnv`、`findBin`，以及 `~/.gemini/config/{mcp_config,hooks}.json` 的幂等注册 |
+| `src/runtime.mjs` | 路径解析、配置合并、`cleanEnv`、`findBin`、实例注册表（`LIGHTSPACE_INSTANCES_FILE` → 仓库内旧 `config/instances.json` → `~/.lightspace/instances.json`），以及 `~/.gemini/config/{mcp_config,hooks}.json` 的幂等注册 |
+| `src/clients.mjs` | **客户端适配器注册表**：每个 CLI 的元数据、Router 支持级别（full/basic/none）、安装/登录引导、登录态检测（只看凭证是否存在）、`routerLaunch`/`workerLaunch` 启动命令；setup/doctor/capabilities/service/worker-manager 均从此读取 |
+| `src/setup.mjs` | `lightspace setup`（= 无参 `init`，首次运行 `lightspace` 自动进入）四步向导：检查环境 → 选主 Agent/Worker → 扫码绑微信 → 启动；`lightspace doctor` 体检（阻断问题时退出码 1） |
+| `src/weixin-ilink.mjs` / `src/qrcode.mjs` | 内置零依赖 iLink 微信桥接（移植自 pi-weixin-bridge，MIT，见 `THIRD_PARTY_NOTICES.md`）与终端二维码编码器 |
 | `src/mcp-server.mjs` | stdio MCP 服务，严格按 `LIGHTSPACE_ROLE` 门控工具暴露 |
 | `src/router-hook.mjs` | `agy` 生命周期 Hook（`SessionStart` / `PreInvocation` / `Stop`），读取 `transcript_full.jsonl` 回传最终回复与单次请求 token 用量 |
 | `src/router-context.mjs` / `src/claude-router-hook.mjs` | Router 上下文读数、手动与自动压缩共用的状态机，以及 Claude Router 专用会话级 Hook |
 | `src/worker-manager.mjs` | 多项目 Worker 调度、热窗口复用、串行/并行控制、原生回调与 tmux 屏幕轮询兜底 |
 | `src/pi-worker-ext.mjs` | Pi Worker 专用极简扩展，在 `turn_end` 时将最终回复通过 RPC 推回 Light Space |
 | `src/tmux.mjs` | tmux 窗口/会话管理、安全文本发送、TUI 就绪/空闲/忙碌/信任提示检测 |
-| `src/weixin.mjs` | 复用可配置的 `weixin.bridgeSrc`（兼容 `pi-weixin-bridge`）实现微信长轮询、收发文本/文件、输入态与独占锁 |
+| `src/weixin.mjs` | 微信适配层：默认内置桥接，`weixin.bridgeSrc` 为可选外部覆盖；长轮询、收发文本/文件、输入态、按实例隔离的凭证目录与独占锁（`resolveWeixinStateDir`） |
 | `plugins/` | 可插拔入站插件目录（内置 `echo-example.mjs` 示例，生产实例可通过 `plugins.dir` 挂载外部插件） |
 | `state/` | 运行期持久化目录（`inbox.json`、`tasks.json`、`projects.json`、`service.lock`、`service.log`） |
 | `src/decisions.mjs` | 「已拍板决定」存储（`state/decisions.json`）：只收用户明确拍板的决定+原话，每作用域上限 15 条、supersedes 顶替；`detectWorkerAsk` 识别 Worker 提问 |
@@ -37,7 +40,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 | `src/panel.mjs` | tmux TUI 面板（概览、笔记、定时任务等）；与 CLI/MCP 一样，通过 Unix Socket RPC 读取和管理定时任务 |
 | `src/usage.mjs` | 读取 agy / Claude 状态栏脚本写出的 `usage-cache.json`，统一为 5h/7d 已用百分比，供面板「可用 CLI 与模型」区展示 |
 | `src/events.mjs` | 只追加事件流水（`state/events.jsonl`：task.created/finished/asked/corrected）与 `computeRoutePriors` 路由先验统计 |
-| `tests/lightspace.test.mjs` | 基于 `node:test` 的单元测试与端到端模拟测试 |
+| `tests/*.test.mjs` | 基于 `node:test` 的单元测试与端到端模拟测试（`setup.test.mjs` 向导/适配器，`weixin-builtin.test.mjs` 内置桥接/二维码/Claude Router Hook） |
 
 ## 3. 核心架构与数据流
 
@@ -48,6 +51,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
   - `agy` Worker：由 `router-hook.mjs` 的 `Stop` Hook 回调 `worker_turn_done`。
   - `pi` Worker：由 `pi-worker-ext.mjs` 的 `turn_end` 回调 `worker_turn_done`。
   - `claude` Worker：通过该窗口的 `--settings` 注册 `claude-worker-hook.mjs` 为 `Stop` Hook，不修改全局配置。
+  - `claude` Router：窗口级 `--settings` 注册 `claude-router-hook.mjs`（SessionStart 注入 `buildRouterSessionContext()`、UserPromptSubmit 上报忙碌、Stop 读取 transcript 回传回复并带 session+行号去重、PostCompact），窗口级 `--mcp-config` 挂载 `mcp-server.mjs`（`LIGHTSPACE_ROLE=router`），均不写全局配置。Claude Stop Hook 读取 transcript 时带短暂重试（最终回复可能晚于 Stop 落盘）。
   - agy / Pi / Claude 的原生回调可在任务结束后转发新回合，标记为 `[Worker:<项目> 后续 <任务ID>]`，不改动原任务；只接受当前 Worker 会话有身份、可去重的有效回复。
   - 其他客户端或 Hook 遗漏时：`worker-manager.mjs` 仅在任务运行时通过 tmux 屏幕状态轮询兜底，不通过空闲抓屏推送通知。
 - **指令拦截**：微信 `/help` 由 `service.mjs` 直接回菜单。`/new`（含 `[微信消息] /new` 及附带后续提示词）仍重启 Router 窗口，不将原文注入对话，同时清空队列中未提交的用户消息，保留 `worker`/`system` 通知；与仅压缩上下文的 `新对话` 不同。
@@ -70,7 +74,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
    - `sendText` 需保持分片 `-l` 发送与 `C-j` 换行，防止长文本截断或换行误触发提交。
 5. **配置与运行期状态优先级**
    - `loadConfig()` 会优先用 `state/projects.json`（由运行期 `space_status` 注册项目生成）覆盖 `config/lightspace.json` 中的 `projects` 字段；修改项目配置后若未生效，需检查是否存在 `state/projects.json`。
-   - 微信登录态与独占锁完全复用 `weixin.bridgeSrc`（可通过配置或环境变量 `LIGHTSPACE_WEIXIN_BRIDGE` 指定），不可绕过锁机制。
+   - 微信凭证与独占锁存放在实例的 `weixin.stateDir`（默认 `<实例>/state/weixin`）；仅当配置了外部 `bridgeSrc` 且未设 `stateDir` 时才使用该桥接的共享存储。不可绕过锁机制。
 
 ## 5. 开发与测试规范
 
@@ -78,9 +82,10 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
   ```bash
   npm run check && npm test
   ```
+- **新增 CLI**：在 `src/clients.mjs` 增加适配器对象并在 `config/models.json` 加 pool/profile，详见 `docs/extending.md`。
 - **测试隔离要求**：
   - 所有测试必须使用临时 `LIGHTSPACE_STATE`（如 `os.tmpdir()` 下的临时目录）、独立 `socketPath`、fake tmux 与 fake weixin modules，并传入 `configureAgy: false`。
-  - 严禁在测试中触碰生产 `state/`、全局 `~/.gemini/config/`、真实 tmux 会话或真实微信连接。
+  - 严禁在测试中触碰生产 `state/`、实例注册表（设置临时 `LIGHTSPACE_INSTANCES_FILE` / `LIGHTSPACE_USER_HOME`）、全局 `~/.gemini/config/`、真实 tmux 会话或真实微信连接。
 - **测试覆盖**：修改屏幕识别规则（`tmux.mjs`）、MCP/Hook 角色隔离、微信命令拦截、可插拔入站插件（`src/plugins.mjs` / `plugins/*.mjs`）或 Worker 调度逻辑后，应在 `tests/lightspace.test.mjs` 中补充或更新对应断言。
 - **插件约定**：可插拔入站插件放于 `plugins/<id>.mjs`（或配置 `plugins.dir`），默认导出 `{ id, name, description, usage?, priority?, match(ctx), handle(ctx) }` 或工厂函数 `(options, helpers) => plugin`；严禁把真实密钥写进仓库，敏感口令应通过 `envFile` 或环境变量读取。`helpers.dispatchWorker({ project, text, client?, model?, taskType?, complexity?, newSession? })` 是受控的 Worker 派发入口（白名单参数、复用 `worker_send`、不经过 Router 回合），派发结果的回推走 Worker 既有链路。
 

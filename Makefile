@@ -1,5 +1,13 @@
-HOST   ?= gz3
-REMOTE ?= /data/1panel/www/sites/space.lighttools.net/index
+# Site deployment target for maintainers. Put your own host/path in an untracked
+# `Makefile.local` (see .gitignore), e.g.:
+#   HOST   = my-server
+#   REMOTE = /var/www/space.example.com/index
+#   SITE_URL = https://space.example.com/
+-include Makefile.local
+
+HOST     ?=
+REMOTE   ?=
+SITE_URL ?= https://space.lighttools.net/
 
 .PHONY: check test deploy-site verify-site
 
@@ -10,6 +18,7 @@ test:
 	npm test
 
 deploy-site:
+	@test -n "$(HOST)" -a -n "$(REMOTE)" || (echo "请在 Makefile.local 中设置 HOST 与 REMOTE（或 make deploy-site HOST=... REMOTE=...）" && exit 1)
 	node --check site/app.js
 	ssh $(HOST) 'mkdir -p $(REMOTE).next'
 	scp -q site/* $(HOST):$(REMOTE).next/
@@ -17,4 +26,4 @@ deploy-site:
 	@$(MAKE) --no-print-directory verify-site
 
 verify-site:
-	@curl -s -o /dev/null -w "https://space.lighttools.net/ -> %{http_code} (%{time_total}s)\n" https://space.lighttools.net/
+	@for p in "" architecture.html; do curl -s -o /dev/null -w "$(SITE_URL)$$p -> %{http_code} (%{time_total}s)\n" "$(SITE_URL)$$p"; done

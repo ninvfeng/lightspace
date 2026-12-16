@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { atomicWriteFileSync, cleanEnv, CLAUDE_UNSET_ENV_KEYS, DEFAULT_NO_PROXY, findBin, mergeNoProxy, paths, privateDir, ROOT, uid } from './runtime.mjs';
+import { atomicWriteFileSync, cleanEnv, DEFAULT_NO_PROXY, mergeNoProxy, paths, privateDir, uid } from './runtime.mjs';
+import { requireClientAdapter } from './clients.mjs';
 import { createModelScheduler, detectRateLimitError } from './model-scheduler.mjs';
 import { CORRECTION_WINDOW_MS } from './events.mjs';
 import { dismissFeedbackPrompt, isBusyScreen, isFeedbackPrompt, isIdleScreen, visibleScreen } from './tmux.mjs';
@@ -22,50 +22,8 @@ export function buildWorkerLaunch(client, cwd, model, proxy, envExtra, noProxy) 
     } : {}),
     ...envExtra,
   });
-  if (client === 'agy') {
-    const bin = process.env.LIGHTSPACE_AGY_BIN || findBin('agy');
-    const settings = JSON.stringify({ trustedWorkspaces: [cwd], statusLine: { enabled: false } });
-    const args = [
-      ...(model ? ['--model', model.replace(/^agy\//, '')] : []),
-      '--dangerously-skip-permissions',
-      '--settings', settings,
-    ];
-    return { cmd: [bin, ...args], env };
-  }
-  if (client === 'codebuddy') {
-    const bin = process.env.LIGHTSPACE_CODEBUDDY_BIN || findBin('codebuddy');
-    const args = [...(model ? ['--model', model.replace(/^codebuddy\//, '')] : []), '-y'];
-    return { cmd: [bin, ...args], env };
-  }
-  if (client === 'claude') {
-    // Inherit configured HTTP(S) proxy if set; leave direct otherwise.
-    // clearing relay & parent-session markers both in env object and via `env -u` against tmux server inheritance.
-    for (const key of CLAUDE_UNSET_ENV_KEYS) delete env[key];
-    env.IS_SANDBOX = '1';
-    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
-    const bin = process.env.LIGHTSPACE_CLAUDE_BIN || findBin('claude');
-    const hookCommand = [process.execPath, join(ROOT, 'src', 'claude-worker-hook.mjs')]
-      .map(arg => `'${arg.replaceAll("'", "'\\''")}'`).join(' ');
-    // Per-worker settings: do not register a global hook or modify project settings.
-    const settings = JSON.stringify({ hooks: { Stop: [{ hooks: [{
-      type: 'command', command: hookCommand, timeout: 12,
-    }] }] } });
-    const args = [...(model ? ['--model', model.replace(/^claude\//, '')] : []),
-      '--dangerously-skip-permissions', '--settings', settings];
-    const unsetArgs = CLAUDE_UNSET_ENV_KEYS.flatMap(k => ['-u', k]);
-    return { cmd: ['env', ...unsetArgs, bin, ...args], env };
-  }
-  if (client === 'pi') {
-    const bin = process.env.LIGHTSPACE_PI_BIN || findBin('pi');
-    const extPath = join(ROOT, 'src', 'pi-worker-ext.mjs');
-    const args = [
-      '--no-extensions',
-      '-e', extPath,
-      ...(model ? ['--model', model] : []),
-    ];
-    return { cmd: [bin, ...args], env };
-  }
-  throw new Error(`不支持的 Worker 客户端：${client}（可选 agy / codebuddy / claude / pi）`);
+  const { cmd } = requireClientAdapter(client, 'worker').workerLaunch({ cwd, model, env });
+  return { cmd, env };
 }
 
 function extractFallbackReply(beforeScreen, afterScreen, promptText) {

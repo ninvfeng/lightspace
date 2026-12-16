@@ -593,7 +593,9 @@ export function createModelScheduler(options = {}) {
   function recordUsage({ client, model, pool, complexity = 'medium', units, durationMs = 0, now = nowFn() } = {}) {
     const policy = getPolicy();
     const matched = pool ? null : findProfile(client, model);
-    const poolId = pool || matched?.pool;
+    // Router turns often run with model=null and policies may define no profile for that client:
+    // fall back to the pool named after the client (e.g. claude → "claude") so they still count.
+    const poolId = pool || matched?.pool || (client && policy.pools?.[client] ? client : null);
     const poolCfg = poolId ? policy.pools[poolId] : null;
     if (!poolCfg) return null;
 
@@ -629,7 +631,8 @@ export function createModelScheduler(options = {}) {
   function markRateLimited({ client, model, pool, cooldownMs, now = nowFn() } = {}) {
     const policy = getPolicy();
     const matched = pool ? null : findProfile(client, model);
-    const poolId = pool || matched?.pool;
+    // 与 recordUsage 相同：无匹配 profile 时回退到与 client 同名的额度池。
+    const poolId = pool || matched?.pool || (client && policy.pools?.[client] ? client : null);
     const poolCfg = poolId ? policy.pools[poolId] : null;
     if (!poolCfg) return null;
 

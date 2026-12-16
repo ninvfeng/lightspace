@@ -205,12 +205,12 @@ test('weixin_image action validates image, retries once on failure, and delivers
     timezone: 'Asia/Shanghai',
     action: {
       type: 'weixin_image',
-      url: 'https://news.lighttools.net/today.png',
+      url: 'https://example.com/today.png',
       timeoutMs: 10_000,
       retries: 1,
       retryDelayMs: 10,
       caption: '早安晨报',
-      detailUrl: 'https://news.lighttools.net',
+      detailUrl: 'https://example.com',
     },
   });
 
@@ -221,7 +221,7 @@ test('weixin_image action validates image, retries once on failure, and delivers
   assert.equal(Buffer.compare(sentFiles[0], VALID_PNG), 0);
   assert.equal(sentTexts.length, 1);
   assert.match(sentTexts[0], /早安晨报/);
-  assert.match(sentTexts[0], /https:\/\/news\.lighttools\.net/);
+  assert.match(sentTexts[0], /https:\/\/example\.com/);
   assert.equal(res.schedule.lastStatus, 'succeeded');
   assert.equal(res.schedule.history.length, 1);
 

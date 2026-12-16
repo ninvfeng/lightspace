@@ -10,11 +10,9 @@ import { fileURLToPath } from 'node:url';
 import {
   atomicWriteFileSync,
   cleanEnv,
-  CLAUDE_UNSET_ENV_KEYS,
   DEFAULT_NO_PROXY,
   ensureAgyHooksConfig,
   ensureAgyMcpConfig,
-  findBin,
   loadConfig,
   mergeNoProxy,
   paths,
@@ -24,6 +22,7 @@ import {
   uid,
 } from './runtime.mjs';
 import { rpcCall } from './client.mjs';
+import { requireClientAdapter } from './clients.mjs';
 
 export const RELOAD_EXIT_CODE = 75;
 import { probeCapabilities } from './capabilities.mjs';
@@ -58,43 +57,9 @@ function buildRouterLaunch(cfg, socketPath, stateDir) {
     LIGHTSPACE_STATE: stateDir,
   });
 
-  if (client === 'agy') {
-    const bin = process.env.LIGHTSPACE_AGY_BIN || findBin('agy');
-    const trustedWorkspaces = Array.from(new Set([
-      cfg.workspace,
-      ...(cfg.projects || []).map(pr => pr?.cwd).filter(Boolean),
-    ].filter(Boolean)));
-    const settings = JSON.stringify({ trustedWorkspaces });
-    const args = [
-      ...(model ? ['--model', model.replace(/^agy\//, '')] : []),
-      '--dangerously-skip-permissions',
-      '--settings', settings,
-      ...extra,
-    ];
-    return { client, cmd: [bin, ...args], env };
-  }
-  if (client === 'claude') {
-    for (const key of CLAUDE_UNSET_ENV_KEYS) delete env[key];
-    env.IS_SANDBOX = '1';
-    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
-    const bin = process.env.LIGHTSPACE_CLAUDE_BIN || findBin('claude');
-    const hook = { type: 'command', command: `'${process.execPath}' '${join(ROOT, 'src', 'claude-router-hook.mjs')}'`, timeout: 5 };
-    const settings = JSON.stringify({ hooks: Object.fromEntries(['UserPromptSubmit', 'Stop', 'PostCompact'].map(event => [event, [{ hooks: [hook] }]])) });
-    const args = [...(model ? ['--model', model.replace(/^claude\//, '')] : []), '--dangerously-skip-permissions', '--settings', settings, ...extra];
-    const unsetArgs = CLAUDE_UNSET_ENV_KEYS.flatMap(k => ['-u', k]);
-    return { client, cmd: ['env', ...unsetArgs, bin, ...args], env };
-  }
-  if (client === 'codebuddy') {
-    const bin = process.env.LIGHTSPACE_CODEBUDDY_BIN || findBin('codebuddy');
-    const args = [...(model ? ['--model', model.replace(/^codebuddy\//, '')] : []), '-y', ...extra];
-    return { client, cmd: [bin, ...args], env };
-  }
-  if (client === 'pi') {
-    const bin = process.env.LIGHTSPACE_PI_BIN || findBin('pi');
-    const args = [...(model ? ['--model', model] : []), ...extra];
-    return { client, cmd: [bin, ...args], env };
-  }
-  throw new Error(`不支持的 Router 客户端：${client}`);
+  const adapter = requireClientAdapter(client, 'router');
+  const { cmd } = adapter.routerLaunch({ cfg, model, extraArgs: extra, socketPath, stateDir, env });
+  return { client, cmd, env };
 }
 
 export function parseNewCommand(text) {
@@ -448,6 +413,7 @@ export async function startLightspaceService(options = {}) {
   const weixin = await createWeixinAdapter({
     bridgeSrc: config.weixin?.bridgeSrc,
     stateDir: config.weixin?.stateDir || undefined,
+    fallbackStateDir: p.weixinState,
     replyTargetFile: p.weixinReplyTarget,
     accountId: config.weixin?.accountId || undefined,
     instanceName: config.instanceName || p.instance || null,

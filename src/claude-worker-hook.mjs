@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { rpcCall as defaultRpcCall } from './client.mjs';
 
-function readFinalReply(transcriptPath) {
+// Shared with claude-router-hook.mjs: final assistant text of the latest turn (null while tool calls are pending).
+export function readClaudeFinalReply(transcriptPath) {
   if (!transcriptPath) return null;
   let lines;
   try { lines = readFileSync(transcriptPath, 'utf8').trimEnd().split('\n'); }
@@ -26,17 +27,30 @@ function readFinalReply(transcriptPath) {
       if (!reply) break;
       continue;
     }
-    reply ??= { turnId: entry.uuid, replyAt: Date.parse(entry.timestamp), messageId: msg.id };
+    reply ??= { turnId: entry.uuid, replyAt: Date.parse(entry.timestamp), messageId: msg.id, lineIndex: i };
     parts.unshift(text);
     if (!msg.id) break;
   }
-  return reply?.turnId ? { turnId: reply.turnId, replyAt: reply.replyAt, text: parts.join('\n').trim() } : null;
+  return reply?.turnId ? { turnId: reply.turnId, replyAt: reply.replyAt, lineIndex: reply.lineIndex, text: parts.join('\n').trim() } : null;
 }
 
-export async function handleClaudeWorkerStop(input, { env = process.env, rpcCall = defaultRpcCall } = {}) {
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+export async function handleClaudeWorkerStop(input, {
+  env = process.env,
+  rpcCall = defaultRpcCall,
+  retryDelaysMs = [100, 250, 500, 1000],
+} = {}) {
   if (env.LIGHTSPACE_ROLE !== 'worker' || !env.LIGHTSPACE_WORKER_SESSION || input?.hook_event_name !== 'Stop') return;
-  const reply = readFinalReply(input.transcript_path);
-  if (!reply) return;
+  // The final assistant line can land in the transcript slightly after Stop fires: retry briefly.
+  let found = readClaudeFinalReply(input.transcript_path);
+  for (const ms of retryDelaysMs) {
+    if (found?.text) break;
+    await sleep(ms);
+    found = readClaudeFinalReply(input.transcript_path);
+  }
+  if (!found) return;
+  const { lineIndex: _lineIndex, ...reply } = found;
   await rpcCall('worker_turn_done', {
     project: env.LIGHTSPACE_PROJECT,
     workerSession: env.LIGHTSPACE_WORKER_SESSION,

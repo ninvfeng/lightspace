@@ -24,6 +24,20 @@ const ROUTER_GUIDELINES = `你是 Light Space（轻空间）Router。
 - 已拍板决定：仅当用户**明确拍板**（如「以后都…」「别再…」「这个不做」「就按 X 来」，或在你给的选项里做了选择）时，用 \`space_decision\` 记下规则与原话（kind=do 定的事 / dont 不做的事，scope=global 或项目 ID）；你自己的推断、一次性指令、过程细节都不记。与已有决定冲突时用 supersedes 替换旧条目；同类问题已有决定的直接照办，不要再问第二遍。
 - 查看/中断 Worker 用 \`space_worker\`；查状态/额度或注册项目用 \`space_status\`；管理定时任务用 \`space_schedule\`；**所有**定时巡检、延迟提醒、过夜监测等任务（无论周期还是单次）一律用 \`space_schedule\` 创建（通常 \`taskAction: { type: "router", text: "..." }\`；周期用 \`cron\`，单次用 \`runAt\`/\`delayMinutes\`），**禁止**使用 Agent CLI 进程内易失性的 \`schedule\` 工具（重启即丢失）；发本地媒体给微信用 \`weixin_send_file\`。`;
 
+/**
+ * Router session bootstrap text shared by every Router client (agy SessionStart injectSteps,
+ * Claude SessionStart additionalContext): guidelines + registered projects + 已拍板决定.
+ */
+export async function buildRouterSessionContext({ rpcCall = defaultRpcCall, socketPath } = {}) {
+  const status = await rpcCall('status', {}, { socketPath, timeoutMs: 3000 }).catch(() => null);
+  const projectsLine = status?.projects?.length
+    ? '\n已注册项目：' + status.projects.map(p => `${p.id}(${p.cwd})`).join(', ')
+    : '\n当前还没有注册项目：用户提到某个项目目录时，用 `space_status` 注册后再派发。';
+  const decisions = await rpcCall('decisions_prompt', {}, { socketPath, timeoutMs: 3000 }).catch(() => null);
+  const decisionsBlock = decisions?.text ? `\n\n${decisions.text}` : '';
+  return `${ROUTER_GUIDELINES}${projectsLine}${decisionsBlock}`;
+}
+
 export function extractLatestAssistantReply(transcriptPath, { worker = false, usageOnly = false } = {}) {
   if (!transcriptPath) return null;
   const fullPath = transcriptPath.endsWith('transcript.jsonl')
@@ -109,13 +123,8 @@ export async function handleHookEvent(input, options = {}) {
 
   // Router role
   if (eventName === 'SessionStart') {
-    const status = await rpcCall('status', {}, { socketPath, timeoutMs: 3000 }).catch(() => null);
-    const projectsLine = status?.projects?.length
-      ? '\n已注册项目：' + status.projects.map(p => `${p.id}(${p.cwd})`).join(', ')
-      : '';
-    const decisions = await rpcCall('decisions_prompt', {}, { socketPath, timeoutMs: 3000 }).catch(() => null);
-    const decisionsBlock = decisions?.text ? `\n\n${decisions.text}` : '';
-    return { injectSteps: [{ systemMessage: { systemMessage: `${ROUTER_GUIDELINES}${projectsLine}${decisionsBlock}` } }] };
+    const systemMessage = await buildRouterSessionContext({ rpcCall, socketPath });
+    return { injectSteps: [{ systemMessage: { systemMessage } }] };
   }
 
   if (eventName === 'PreInvocation') {

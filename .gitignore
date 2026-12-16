@@ -4,3 +4,4 @@ node_modules/
 .DS_Store
 config/instances.json
 config/lightspace.service
+Makefile.local

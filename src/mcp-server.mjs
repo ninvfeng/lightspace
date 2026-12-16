@@ -5,6 +5,7 @@
 // - worker / unset / other: [] (zero MCP overhead on Workers & normal agy sessions)
 import { fileURLToPath } from 'node:url';
 import { rpcCall as defaultRpcCall } from './client.mjs';
+import { CLIENT_IDS } from './clients.mjs';
 
 export const ROUTER_MCP_TOOLS = [
   {
@@ -25,7 +26,7 @@ export const ROUTER_MCP_TOOLS = [
           enum: ['low', 'medium', 'high'],
           description: '可选：任务复杂度（low/medium/high），用于估算额度消耗',
         },
-        client: { type: 'string', enum: ['auto', 'agy', 'claude', 'codebuddy', 'pi'], description: '可选：显式指定 Worker 客户端（默认 auto 动态选择）' },
+        client: { type: 'string', enum: ['auto', ...CLIENT_IDS], description: '可选：显式指定 Worker 客户端（默认 auto 动态选择）' },
         model: { type: 'string', description: '可选：显式指定模型' },
         newSession: { type: 'boolean', description: '可选：true 时重建全新 Worker 会话（默认复用）' },
       },
@@ -55,7 +56,7 @@ export const ROUTER_MCP_TOOLS = [
         id: { type: 'string', description: '可选：注册/更新项目 ID' },
         cwd: { type: 'string', description: '可选：注册/更新项目绝对路径' },
         description: { type: 'string', description: '可选：项目简介' },
-        client: { type: 'string', enum: ['agy', 'codebuddy', 'claude', 'pi'], description: '可选：默认客户端' },
+        client: { type: 'string', enum: CLIENT_IDS, description: '可选：默认客户端' },
         model: { type: 'string', description: '可选：默认模型' },
         aliases: { type: 'array', items: { type: 'string' }, description: '可选：别名列表' },
       },
@@ -165,7 +166,7 @@ export async function handleMcpRequest(msg, options = {}) {
       result: {
         protocolVersion: msg.params?.protocolVersion || '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'lightspace', version: '0.2.0' },
+        serverInfo: { name: 'lightspace', version: '0.3.0' },
       },
     };
   }

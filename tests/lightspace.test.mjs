@@ -322,7 +322,7 @@ test('Router context readers use per-request usage or explicit window estimates'
   assert.equal(parseClaudeContext(jsonl(claudeUsage, boundary)), null);
   writeFileSync(transcriptPath, jsonl(claudeUsage));
   const calls = [];
-  const opts = { env: { LIGHTSPACE_ROLE: 'router' }, rpcCall: async (...args) => calls.push(args) };
+  const opts = { env: { LIGHTSPACE_ROLE: 'router' }, rpcCall: async (...args) => calls.push(args), retryDelaysMs: [] };
   await handleClaudeRouterHook({ hook_event_name: 'Stop', transcript_path: transcriptPath }, opts);
   await handleClaudeRouterHook({ hook_event_name: 'PostCompact' }, opts);
   await handleClaudeRouterHook({ hook_event_name: 'PostCompact' }, { ...opts, env: { LIGHTSPACE_ROLE: 'worker' } });
@@ -679,7 +679,7 @@ test('agy and pi screen detection handle custom statusLine and pi editor box', (
 test('claude workspace trust prompt detection handles cursor on No, exit and Yes, I trust this folder with throttling', async () => {
   const trustDefaultNo = [
     ' Accessing workspace:',
-    ' /data/docker/aisite/prompt',
+    ' /home/user/aisite/prompt',
     ' Quick safety check: Is this a project you created or one you trust?',
     ' ⚠ This folder pre-approves 11 tool permissions in .claude/settings.local.json:',
     ' Trusting this folder loads .claude/settings.local.json.',
@@ -691,7 +691,7 @@ test('claude workspace trust prompt detection handles cursor on No, exit and Yes
 
   const trustDefaultYes = [
     ' Accessing workspace:',
-    ' /data/docker/aisite/prompt',
+    ' /home/user/aisite/prompt',
     ' Quick safety check: Is this a project you created or one you trust?',
     ' ❯ Yes, I trust this folder',
     '   No, exit',
@@ -1390,7 +1390,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
         }
       }
     },
-    "sub2api": {
+    "relay": {
       "label": "Sub2API (GPT-6.3 Astra)",
       "share": 25,
       "costScale": 1,
@@ -1473,7 +1473,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       "pool": "claude",
       "enabled": false,
       "label": "Claude Opus 5.5",
-      "notes": "顶级主力模型，擅长复杂架构、核心重构、疑难排查与高质量全栈开发，有 5 小时与 7 天限额（与 Sonnet 5.5 共享 claude 额度，经 gz2->jpone 代理直连官方）",
+      "notes": "顶级主力模型，擅长复杂架构、核心重构、疑难排查与高质量全栈开发，有 5 小时与 7 天限额（与 Sonnet 5.5 共享 claude 额度）",
       "avoid": [],
       "fit": {
         "important": 97,
@@ -1493,7 +1493,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       "pool": "claude",
       "enabled": false,
       "label": "Claude Sonnet 5.5",
-      "notes": "均衡高效主力模型，擅长日常全栈开发、代码实现与综合分析，有 5 小时与 7 天限额（与 Opus 5.5 共享 claude 额度，经 gz2->jpone 代理直连官方）",
+      "notes": "均衡高效主力模型，擅长日常全栈开发、代码实现与综合分析，有 5 小时与 7 天限额（与 Opus 5.5 共享 claude 额度）",
       "avoid": [],
       "fit": {
         "important": 88,
@@ -1569,13 +1569,13 @@ const FULL_MODELS_POLICY_FIXTURE = {
       }
     },
     {
-      "id": "pi/sub2api/gpt-6.3-astra",
+      "id": "pi/relay/gpt-6.3-astra",
       "client": "pi",
-      "model": "sub2api/gpt-6.3-astra",
-      "pool": "sub2api",
+      "model": "relay/gpt-6.3-astra",
+      "pool": "relay",
       "enabled": true,
       "label": "GPT-6.3 Astra",
-      "notes": "自建 sub2api 唯一启用模型，擅长后端逻辑、脚本杂活与综合研发；整体仍优先使用 agy（D032），不用于前端 UI",
+      "notes": "自建中转唯一启用模型，擅长后端逻辑与脚本杂活，不用于前端 UI",
       "avoid": [
         "frontend",
         "frontend_small"
@@ -1697,20 +1697,20 @@ test('model scheduler classifies tasks and routes to appropriate CLI/model inclu
 
   const chore = scheduler.selectModel({ text: '整理仓库里的杂活文件' });
   assert.equal(chore.client, 'pi');
-  assert.equal(chore.model, 'sub2api/gpt-6.3-astra');
+  assert.equal(chore.model, 'relay/gpt-6.3-astra');
 
-  // Data-pulling/checking on promotion project routes to chore -> pi/sub2api/gpt-6.3-astra (not writing/agy)
+  // Data-pulling/checking on promotion project routes to chore -> pi/relay/gpt-6.3-astra (not writing/agy)
   const promoProj = { id: 'promotion', description: '各项目推广材料、渠道效果、官网访问与 Plausible 数据统计' };
   const promoPull1 = scheduler.selectModel({ text: '帮我看看推广项目, 取一下最新数据', project: promoProj });
   assert.equal(promoPull1.taskType, 'chore');
-  assert.equal(promoPull1.profileId, 'pi/sub2api/gpt-6.3-astra');
+  assert.equal(promoPull1.profileId, 'pi/relay/gpt-6.3-astra');
 
   const promoPull2 = scheduler.selectModel({
     text: '请查看一下推广项目（promotion）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
     project: promoProj,
   });
   assert.equal(promoPull2.taskType, 'chore');
-  assert.equal(promoPull2.profileId, 'pi/sub2api/gpt-6.3-astra');
+  assert.equal(promoPull2.profileId, 'pi/relay/gpt-6.3-astra');
 
   const light = scheduler.selectModel({ text: '查一下状态' });
   assert.ok(['codebuddy', 'pi'].includes(light.client));
@@ -1736,7 +1736,7 @@ test('model scheduler classifies tasks and routes to appropriate CLI/model inclu
 test('claude worker launch matches alias c proxy and env isolation', () => {
   const polluted = {
     ANTHROPIC_AUTH_TOKEN: 'sk-leak-test',
-    ANTHROPIC_BASE_URL: 'https://sub2api.ninvfeng.com',
+    ANTHROPIC_BASE_URL: 'https://relay.example.com',
     CLAUDE_CODE_CHILD_SESSION: '1',
     CLAUDECODE: '1',
     CLAUDE_CODE_SESSION_ID: 'sess-parent',
@@ -1827,26 +1827,26 @@ test('model scheduler applies convex pacing curve, expiring-surplus boost, multi
   const lightPick = scheduler.selectModel({ taskType: 'light', text: '跑个简单检查', now: fakeNow });
   assert.equal(lightPick.model, 'zhipu/glm-5.4');
 
-  // 3. Multi-window constraint & shared pool: sub2api 7d at 92% early in week throttles gpt-6.3-astra
-  scheduler.setPoolWindowUsage('sub2api', '7d', 166, { resetInMs: 6 * 24 * HOUR, now: fakeNow });
-  const subEval = scheduler.evaluatePoolPacing('sub2api', fakeNow);
+  // 3. Multi-window constraint & shared pool: relay 7d at 92% early in week throttles gpt-6.3-astra
+  scheduler.setPoolWindowUsage('relay', '7d', 166, { resetInMs: 6 * 24 * HOUR, now: fakeNow });
+  const subEval = scheduler.evaluatePoolPacing('relay', fakeNow);
   assert.equal(subEval.status, 'hot');
   scheduler.resetPool('agy', fakeNow); // agy healthy again
   const choreShifted = scheduler.selectModel({ taskType: 'chore', text: '整理仓库里的杂活文件', now: fakeNow });
-  assert.notEqual(choreShifted.pool, 'sub2api');
+  assert.notEqual(choreShifted.pool, 'relay');
 
   // 4. Rate-limit detection & failover + automatic window rollover
   assert.equal(detectRateLimitError('Error 429: rate limit exceeded'), true);
   assert.equal(detectRateLimitError('任务已完成'), false);
   scheduler.resetPool('all', fakeNow);
-  scheduler.markRateLimited({ pool: 'sub2api', cooldownMs: 2 * HOUR, now: fakeNow });
+  scheduler.markRateLimited({ pool: 'relay', cooldownMs: 2 * HOUR, now: fakeNow });
   const choreFallback = scheduler.selectModel({ taskType: 'chore', text: '整理仓库里的杂活文件', now: fakeNow });
-  assert.notEqual(choreFallback.pool, 'sub2api');
+  assert.notEqual(choreFallback.pool, 'relay');
 
-  // Advance past cooldown & 5h window reset -> sub2api recovers automatically
+  // Advance past cooldown & 5h window reset -> relay recovers automatically
   fakeNow += 6 * HOUR;
   const choreRecovered = scheduler.selectModel({ taskType: 'chore', text: '整理仓库里的杂活文件', now: fakeNow });
-  assert.equal(choreRecovered.model, 'sub2api/gpt-6.3-astra');
+  assert.equal(choreRecovered.model, 'relay/gpt-6.3-astra');
 });
 
 test('service RPC supports model_recommend, quota_status, quota_set, quota_reset and dynamic worker_send', async () => {
@@ -1877,7 +1877,7 @@ test('service RPC supports model_recommend, quota_status, quota_set, quota_reset
   try {
     const rec = await rpcCall('model_recommend', { text: '整理仓库里的杂活文件' }, { socketPath: sock });
     assert.equal(rec.client, 'pi');
-    assert.equal(rec.model, 'sub2api/gpt-6.3-astra');
+    assert.equal(rec.model, 'relay/gpt-6.3-astra');
 
     // Keep codebuddy 1d window on-pace so wall-clock afternoon expiring_surplus doesn't skew frontend_small routing.
     await rpcCall('quota_set', { pool: 'codebuddy', window: '1d', used: 80 }, { socketPath: sock });
@@ -1913,9 +1913,9 @@ test('model scheduler loads rules from config/models.json and hot-reloads on fil
     disablePersist: true,
   });
 
-  // Initial config: codebuddy has 100 pts/day and chore routes to sub2api/gpt-6.3-astra
+  // Initial config: codebuddy has 100 pts/day and chore routes to relay/gpt-6.3-astra
   assert.equal(scheduler.getQuotaSummary(fakeNow).pools.find(p => p.poolId === 'codebuddy').windows[0].budget, 100);
-  assert.equal(scheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'sub2api/gpt-6.3-astra');
+  assert.equal(scheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'relay/gpt-6.3-astra');
 
   // Edit policy file on disk: bump codebuddy daily points to 200 & prefer opencode/kimi-k3.1-pro for backend
   await new Promise(r => setTimeout(r, 20));
@@ -1942,12 +1942,33 @@ test('model scheduler loads rules from config/models.json and hot-reloads on fil
     now: () => fakeNow,
     disablePersist: true,
   });
-  assert.equal(cfgScheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'sub2api/gpt-6.3-astra');
+  assert.equal(cfgScheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'relay/gpt-6.3-astra');
   await new Promise(r => setTimeout(r, 20));
   const disabledPolicy = structuredClone(initialPolicy);
-  disabledPolicy.profiles.find(p => p.id === 'pi/sub2api/gpt-6.3-astra').enabled = false;
+  disabledPolicy.profiles.find(p => p.id === 'pi/relay/gpt-6.3-astra').enabled = false;
   writeFileSync(hotModelsPath, JSON.stringify(disabledPolicy, null, 2));
-  assert.notEqual(cfgScheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'sub2api/gpt-6.3-astra');
+  assert.notEqual(cfgScheduler.selectModel({ taskType: 'chore', text: '整理杂活', now: fakeNow }).model, 'relay/gpt-6.3-astra');
+});
+
+test('recordUsage falls back to the pool named after the client when no profile matches (router model=null)', () => {
+  const dir = join(tmpRoot, 'record-usage-fallback');
+  mkdirSync(dir, { recursive: true });
+  const policyPath = join(dir, 'models.json');
+  writeFileSync(policyPath, JSON.stringify({
+    pools: {
+      claude: { windows: { '5h': { budget: 10, durationHours: 5 } } },
+      agy: { windows: { '5h': { budget: 10, durationHours: 5 } } },
+    },
+    profiles: [{ id: 'agy/default', client: 'agy', model: null, pool: 'agy', fit: {} }],
+  }));
+  const fakeNow = Date.parse('2026-11-27T10:00:00+09:00');
+  const scheduler = createModelScheduler({ policyPath, now: () => fakeNow, disablePersist: true, watchPolicyFile: false });
+  const res = scheduler.recordUsage({ client: 'claude', model: null, units: 0.5 });
+  assert.ok(res, 'claude usage should be recorded via client-named pool');
+  const claudePool = scheduler.getQuotaSummary(fakeNow).pools.find(p => p.poolId === 'claude');
+  assert.equal(claudePool.windows[0].used, 0.5);
+  // 没有同名池也没有 profile 的客户端仍然不计入
+  assert.equal(scheduler.recordUsage({ client: 'unknown-cli', model: null, units: 1 }), null);
 });
 
 test('Weixin reply automatically appends context k-tokens, G quotas (excluding C), and >200K maintenance hint', async () => {
@@ -2160,11 +2181,11 @@ test('Status bar token speed and clipped 7d quota pct restored from agy usage ca
 
 test('Weixin reply includes dispatched worker model and avoids duplication when already mentioned', async () => {
   assert.equal(
-    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'sub2api/gpt-6.3-astra', profileId: 'pi/sub2api/gpt-6.3-astra' }], '已派发给推广项目 Worker'),
-    '派发模型：promotion → pi/sub2api/gpt-6.3-astra',
+    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给推广项目 Worker'),
+    '派发模型：promotion → pi/relay/gpt-6.3-astra',
   );
   assert.equal(
-    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'sub2api/gpt-6.3-astra', profileId: 'pi/sub2api/gpt-6.3-astra' }], '已派发给 promotion（pi/sub2api/gpt-6.3-astra）'),
+    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给 promotion（pi/relay/gpt-6.3-astra）'),
     '',
   );
 
@@ -2198,12 +2219,12 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
     await rpcCall('weixin_inject_test', { userId: 'wx-u1', text: '帮我看看推广项目, 取一下最新数据' }, { socketPath: sock });
     await new Promise(r => setTimeout(r, 80));
 
-    // Dispatch worker -> should pick pi/sub2api/gpt-6.3-astra
+    // Dispatch worker -> should pick pi/relay/gpt-6.3-astra
     const dispatched = await rpcCall('worker_send', {
       project: 'promotion',
       text: '请查看一下推广项目（promotion）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
     }, { socketPath: sock });
-    assert.equal(dispatched.profileId, 'pi/sub2api/gpt-6.3-astra');
+    assert.equal(dispatched.profileId, 'pi/relay/gpt-6.3-astra');
 
     // Case 1: Router reply omits model -> service automatically includes 派发模型 line above status footer
     await rpcCall('router_turn_done', {
@@ -2215,7 +2236,7 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
     assert.equal(fakeWx.sentTexts.length, 1);
     assert.equal(
       fakeWx.sentTexts[0].text,
-      '已派发给推广项目（`promotion`）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：promotion → pi/sub2api/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
+      '已派发给推广项目（`promotion`）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：promotion → pi/relay/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
     );
 
     // Case 2: Router reply already mentions the model -> no duplicate 派发模型 line
@@ -2224,7 +2245,7 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
       text: '再取一下最新数据',
     }, { socketPath: sock });
     await rpcCall('router_turn_done', {
-      text: '已使用 pi/sub2api/gpt-6.3-astra 派发给推广项目 Worker。',
+      text: '已使用 pi/relay/gpt-6.3-astra 派发给推广项目 Worker。',
       conversationId: 'conv-disp',
       stepIndex: 2,
       contextTokens: 15000,
@@ -2232,7 +2253,7 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
     assert.equal(fakeWx.sentTexts.length, 2);
     assert.equal(
       fakeWx.sentTexts[1].text,
-      '已使用 pi/sub2api/gpt-6.3-astra 派发给推广项目 Worker。\n\n上下文15k | 2h27m 24% | 5d22h 22%',
+      '已使用 pi/relay/gpt-6.3-astra 派发给推广项目 Worker。\n\n上下文15k | 2h27m 24% | 5d22h 22%',
     );
   } finally {
     await svc.close();
@@ -2660,8 +2681,8 @@ test('panel unified view with notes box, filter chips, built-in editor modal, an
 
 test('multi-instance: registry resolution, CLI global arg parsing, isolated weixin store, and dual services', async () => {
   // 1. CLI global arg parsing
-  const p1 = parseGlobalArgs(['-i', 'lvlv', 'status', '--json']);
-  assert.equal(p1.instance, 'lvlv');
+  const p1 = parseGlobalArgs(['-i', 'personal', 'status', '--json']);
+  assert.equal(p1.instance, 'personal');
   assert.deepEqual(p1.rest, ['status', '--json']);
   const p2 = parseGlobalArgs(['send', '-i', 'keep-in-text']);
   assert.equal(p2.instance, null);
@@ -2672,69 +2693,69 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
 
   // 2. Registry & paths() resolution
   const multiRoot = join(tmpRoot, 'multi');
-  const fengDir = join(multiRoot, 'feng');
-  const lvlvDir = join(multiRoot, 'lvlv');
+  const workDir = join(multiRoot, 'work');
+  const personalDir = join(multiRoot, 'personal');
   const promoDir = join(multiRoot, 'promotion');
-  mkdirSync(fengDir, { recursive: true });
-  mkdirSync(lvlvDir, { recursive: true });
+  mkdirSync(workDir, { recursive: true });
+  mkdirSync(personalDir, { recursive: true });
   mkdirSync(promoDir, { recursive: true });
 
   const regFile = join(multiRoot, 'instances.json');
-  registerInstance('feng', fengDir, { setDefault: true, registryPath: regFile });
-  registerInstance('lvlv', lvlvDir, { registryPath: regFile });
+  registerInstance('work', workDir, { setDefault: true, registryPath: regFile });
+  registerInstance('personal', personalDir, { registryPath: regFile });
   const reg = loadInstancesRegistry(regFile);
-  assert.equal(reg.default, 'feng');
-  assert.equal(reg.instances.feng, fengDir);
-  assert.equal(reg.instances.lvlv, lvlvDir);
+  assert.equal(reg.default, 'work');
+  assert.equal(reg.instances.work, workDir);
+  assert.equal(reg.instances.personal, personalDir);
 
-  writeFileSync(join(fengDir, 'lightspace.json'), JSON.stringify({
-    instanceName: 'feng',
+  writeFileSync(join(workDir, 'lightspace.json'), JSON.stringify({
+    instanceName: 'work',
     workspace: multiRoot,
-    tmuxSession: 'lightspace-feng',
+    tmuxSession: 'lightspace-work',
     projects: [{ id: 'promotion', cwd: promoDir }],
   }));
-  writeFileSync(join(lvlvDir, 'lightspace.json'), JSON.stringify({
-    instanceName: 'lvlv',
-    workspace: lvlvDir,
-    tmuxSession: 'lightspace-lvlv',
+  writeFileSync(join(personalDir, 'lightspace.json'), JSON.stringify({
+    instanceName: 'personal',
+    workspace: personalDir,
+    tmuxSession: 'lightspace-personal',
     projects: [{ id: 'promotion', cwd: promoDir }],
   }));
 
-  const fengEnv = { LIGHTSPACE_INSTANCES_FILE: regFile, LIGHTSPACE_INSTANCE: 'feng' };
-  const lvlvEnv = { LIGHTSPACE_INSTANCES_FILE: regFile, LIGHTSPACE_INSTANCE: 'lvlv' };
+  const workEnv = { LIGHTSPACE_INSTANCES_FILE: regFile, LIGHTSPACE_INSTANCE: 'work' };
+  const personalEnv = { LIGHTSPACE_INSTANCES_FILE: regFile, LIGHTSPACE_INSTANCE: 'personal' };
   const defaultEnv = { LIGHTSPACE_INSTANCES_FILE: regFile };
 
-  const pFeng = paths(fengEnv);
-  const pLvlv = paths(lvlvEnv);
+  const pWork = paths(workEnv);
+  const pPersonal = paths(personalEnv);
   const pDef = paths(defaultEnv);
-  assert.equal(pFeng.instance, 'feng');
-  assert.equal(pDef.instance, 'feng');
-  assert.equal(pLvlv.instance, 'lvlv');
-  assert.notEqual(pFeng.socket, pLvlv.socket);
-  assert.equal(pFeng.state, join(fengDir, 'state'));
-  assert.equal(pLvlv.state, join(lvlvDir, 'state'));
+  assert.equal(pWork.instance, 'work');
+  assert.equal(pDef.instance, 'work');
+  assert.equal(pPersonal.instance, 'personal');
+  assert.notEqual(pWork.socket, pPersonal.socket);
+  assert.equal(pWork.state, join(workDir, 'state'));
+  assert.equal(pPersonal.state, join(personalDir, 'state'));
 
-  const cfgFeng = loadConfig(fengEnv);
-  const cfgLvlv = loadConfig(lvlvEnv);
-  assert.equal(cfgFeng.tmuxSession, 'lightspace-feng');
-  assert.equal(cfgLvlv.tmuxSession, 'lightspace-lvlv');
-  assert.equal(cfgFeng.weixin.stateDir, join(fengDir, 'state', 'weixin'));
-  assert.equal(cfgLvlv.weixin.stateDir, join(lvlvDir, 'state', 'weixin'));
+  const cfgWork = loadConfig(workEnv);
+  const cfgPersonal = loadConfig(personalEnv);
+  assert.equal(cfgWork.tmuxSession, 'lightspace-work');
+  assert.equal(cfgPersonal.tmuxSession, 'lightspace-personal');
+  assert.equal(cfgWork.weixin.stateDir, join(workDir, 'state', 'weixin'));
+  assert.equal(cfgPersonal.weixin.stateDir, join(personalDir, 'state', 'weixin'));
 
   // 3. Isolated per-instance Weixin stores do not collide on session.lock
-  const storeA = createLocalWeixinStore(cfgFeng.weixin.stateDir);
-  const storeB = createLocalWeixinStore(cfgLvlv.weixin.stateDir);
-  storeA.saveAccount('wx-feng@im.bot', { token: 'tok-feng', baseUrl: 'https://example.invalid' });
-  storeA.registerAccountId('wx-feng@im.bot');
-  storeB.saveAccount('wx-lvlv@im.bot', { token: 'tok-lvlv', baseUrl: 'https://example.invalid' });
-  storeB.registerAccountId('wx-lvlv@im.bot');
+  const storeA = createLocalWeixinStore(cfgWork.weixin.stateDir);
+  const storeB = createLocalWeixinStore(cfgPersonal.weixin.stateDir);
+  storeA.saveAccount('wx-work@im.bot', { token: 'tok-work', baseUrl: 'https://example.invalid' });
+  storeA.registerAccountId('wx-work@im.bot');
+  storeB.saveAccount('wx-personal@im.bot', { token: 'tok-personal', baseUrl: 'https://example.invalid' });
+  storeB.registerAccountId('wx-personal@im.bot');
 
-  const lockA = await storeA.acquireLock('sess-a', 'wx-feng@im.bot');
-  const lockB = await storeB.acquireLock('sess-b', 'wx-lvlv@im.bot');
+  const lockA = await storeA.acquireLock('sess-a', 'wx-work@im.bot');
+  const lockB = await storeB.acquireLock('sess-b', 'wx-personal@im.bot');
   assert.equal(lockA.success, true);
   assert.equal(lockB.success, true);
   // Same store rejects a second concurrent session
-  const lockA2 = await storeA.acquireLock('sess-a-conflict', 'wx-feng@im.bot');
+  const lockA2 = await storeA.acquireLock('sess-a-conflict', 'wx-work@im.bot');
   assert.equal(lockA2.success, false);
   await storeA.releaseLock('sess-a');
   await storeB.releaseLock('sess-b');
@@ -2743,8 +2764,8 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
   const fakeTmux = createFakeTmux();
   const fakeWxA = createFakeWeixinModules();
   const fakeWxB = createFakeWeixinModules();
-  const sockA = join(multiRoot, 'feng.sock');
-  const sockB = join(multiRoot, 'lvlv.sock');
+  const sockA = join(multiRoot, 'work.sock');
+  const sockB = join(multiRoot, 'personal.sock');
 
   const svcA = await startLightspaceService({
     socketPath: sockA,
@@ -2756,10 +2777,10 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
     fallbackReadyMs: 50,
     flushIntervalMs: 30,
     config: {
-      instanceName: 'feng',
+      instanceName: 'work',
       workspace: multiRoot,
-      tmuxSession: 'lightspace-feng',
-      weixin: { enabled: true, stateDir: cfgFeng.weixin.stateDir },
+      tmuxSession: 'lightspace-work',
+      weixin: { enabled: true, stateDir: cfgWork.weixin.stateDir },
       panel: { enabled: false },
       projects: [{ id: 'promotion', cwd: promoDir }],
     },
@@ -2775,10 +2796,10 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
     fallbackReadyMs: 50,
     flushIntervalMs: 30,
     config: {
-      instanceName: 'lvlv',
-      workspace: lvlvDir,
-      tmuxSession: 'lightspace-lvlv',
-      weixin: { enabled: true, stateDir: cfgLvlv.weixin.stateDir },
+      instanceName: 'personal',
+      workspace: personalDir,
+      tmuxSession: 'lightspace-personal',
+      weixin: { enabled: true, stateDir: cfgPersonal.weixin.stateDir },
       panel: { enabled: false },
       projects: [{ id: 'promotion', cwd: promoDir }],
     },
@@ -2787,15 +2808,15 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
   try {
     const stA = await rpcCall('status', {}, { socketPath: sockA });
     const stB = await rpcCall('status', {}, { socketPath: sockB });
-    assert.equal(stA.service.instance, 'feng');
-    assert.equal(stA.service.tmuxSession, 'lightspace-feng');
+    assert.equal(stA.service.instance, 'work');
+    assert.equal(stA.service.tmuxSession, 'lightspace-work');
     assert.equal(stA.weixin.connected, true);
-    assert.equal(stA.weixin.accountId, 'wx-feng@im.bot');
+    assert.equal(stA.weixin.accountId, 'wx-work@im.bot');
 
-    assert.equal(stB.service.instance, 'lvlv');
-    assert.equal(stB.service.tmuxSession, 'lightspace-lvlv');
+    assert.equal(stB.service.instance, 'personal');
+    assert.equal(stB.service.tmuxSession, 'lightspace-personal');
     assert.equal(stB.weixin.connected, true);
-    assert.equal(stB.weixin.accountId, 'wx-lvlv@im.bot');
+    assert.equal(stB.weixin.accountId, 'wx-personal@im.bot');
 
     assert.equal(stA.projects[0].cwd, promoDir);
     assert.equal(stB.projects[0].cwd, promoDir);
@@ -2820,7 +2841,7 @@ test('panel Weixin header click target, QR modal rendering, and abortable QR log
     confirm: null,
     toast: null,
     status: {
-      service: { pid: 1234, instance: 'lvlv', tmuxSession: 'lightspace-lvlv', startedAt: Date.now() - 5000, maxWorkers: 3 },
+      service: { pid: 1234, instance: 'personal', tmuxSession: 'lightspace-personal', startedAt: Date.now() - 5000, maxWorkers: 3 },
       router: { alive: true, ready: true, busy: false, client: 'agy', model: 'default' },
       weixin: { connected: false, accountId: null },
       inboxPending: 0,
@@ -2848,7 +2869,7 @@ test('panel Weixin header click target, QR modal rendering, and abortable QR log
     ...baseState,
     modal: {
       kind: 'weixin_qr',
-      title: '微信扫码登录 [lvlv]',
+      title: '微信扫码登录 [personal]',
       phase: 'qr_ready',
       statusText: '请使用微信扫描上方二维码并确认登录...',
       qrAscii,
@@ -2856,7 +2877,7 @@ test('panel Weixin header click target, QR modal rendering, and abortable QR log
       scroll: 0,
     },
   }, { cols: 110, rows: 30 }));
-  assert.match(qrModalFrame, /微信扫码登录 \[lvlv\]/);
+  assert.match(qrModalFrame, /微信扫码登录 \[personal\]/);
   assert.match(qrModalFrame, /请使用微信扫描上方二维码并确认登录/);
   assert.match(qrModalFrame, /https:\/\/ilinkai\.weixin\.qq\.com\/qr\/panel-test/);
   assert.match(qrModalFrame, /\[r\]刷新二维码/);
@@ -2926,14 +2947,14 @@ test('route priors penalize corrected/failed auto picks and scheduler applies le
   const now = Date.now();
   const ev = [];
   for (let i = 0; i < 5; i++) {
-    ev.push({ ts: now - 1000, type: 'task.created', taskId: `A${i}`, taskType: 'chore', profileId: 'pi/sub2api/gpt-6.3-astra', explicit: false });
+    ev.push({ ts: now - 1000, type: 'task.created', taskId: `A${i}`, taskType: 'chore', profileId: 'pi/relay/gpt-6.3-astra', explicit: false });
     ev.push({ ts: now - 900, type: 'task.finished', taskId: `A${i}`, state: i < 3 ? 'succeeded' : 'failed' });
   }
   ev.push({ ts: now - 800, type: 'task.corrected', taskId: 'X', correctedTaskId: 'A0' });
   ev.push({ ts: now - 700, type: 'task.created', taskId: 'E1', taskType: 'chore', profileId: 'claude/claude-opus-5-5', explicit: true });
   ev.push({ ts: now - 600, type: 'task.finished', taskId: 'E1', state: 'succeeded' });
   const priors = computeRoutePriors(ev, { now });
-  const p = priors['chore|pi/sub2api/gpt-6.3-astra'];
+  const p = priors['chore|pi/relay/gpt-6.3-astra'];
   assert.equal(p.n, 5);
   assert.equal(p.bad, 3);
   assert.equal(p.adj, -24);
@@ -2944,13 +2965,13 @@ test('route priors penalize corrected/failed auto picks and scheduler applies le
   rmSync(statePath, { force: true });
   const base = createModelScheduler({ statePath, policyPath: fullPolicyPath, watchPolicyFile: false });
   const plain = base.selectModel({ text: '整理仓库里的杂活文件', taskType: 'chore' });
-  assert.equal(plain.profileId, 'pi/sub2api/gpt-6.3-astra');
-  const learned = createModelScheduler({ statePath, policyPath: fullPolicyPath, watchPolicyFile: false, getPriors: () => ({ 'chore|pi/sub2api/gpt-6.3-astra': { adj: -60 } }) });
+  assert.equal(plain.profileId, 'pi/relay/gpt-6.3-astra');
+  const learned = createModelScheduler({ statePath, policyPath: fullPolicyPath, watchPolicyFile: false, getPriors: () => ({ 'chore|pi/relay/gpt-6.3-astra': { adj: -60 } }) });
   const sel = learned.selectModel({ text: '整理仓库里的杂活文件', taskType: 'chore' });
-  assert.notEqual(sel.profileId, 'pi/sub2api/gpt-6.3-astra');
-  const mild = createModelScheduler({ statePath, policyPath: fullPolicyPath, watchPolicyFile: false, getPriors: () => ({ 'chore|pi/sub2api/gpt-6.3-astra': { adj: 5 } }) });
+  assert.notEqual(sel.profileId, 'pi/relay/gpt-6.3-astra');
+  const mild = createModelScheduler({ statePath, policyPath: fullPolicyPath, watchPolicyFile: false, getPriors: () => ({ 'chore|pi/relay/gpt-6.3-astra': { adj: 5 } }) });
   const sel2 = mild.selectModel({ text: '整理仓库里的杂活文件', taskType: 'chore' });
-  assert.equal(sel2.profileId, 'pi/sub2api/gpt-6.3-astra');
+  assert.equal(sel2.profileId, 'pi/relay/gpt-6.3-astra');
   assert.match(sel2.reason, /learned\+5/);
 });
 
@@ -3339,7 +3360,7 @@ test('startup reconciles orphaned running tasks whose worker window is gone (col
 test('panel narrow portrait layout (38/40/48 cols) never overflows cols and preserves wide layout + mouse hit targets', () => {
   const now = Date.parse('2026-11-30T14:00:00+09:00');
   const status = {
-    service: { pid: 778082, instance: 'feng', tmuxSession: 'lightspace-feng', maxWorkers: 3, startedAt: now - 1800_000 },
+    service: { pid: 778082, instance: 'work', tmuxSession: 'lightspace-work', maxWorkers: 3, startedAt: now - 1800_000 },
     router: { alive: true, ready: true, busy: false, client: 'agy', model: 'default', windowId: '@1' },
     weixin: { connected: true, accountId: '0e57a1a86ae6@im.bot' },
     inboxPending: 2,
@@ -3409,7 +3430,7 @@ test('panel narrow portrait layout (38/40/48 cols) never overflows cols and pres
     assertFrameFits(renderPanelFrame(detailState, { cols, rows, now }), cols, `modal@${cols}`);
 
     // 4. Weixin QR modal
-    const qrState = { ...baseState, modal: { kind: 'weixin_qr', title: '微信扫码登录 [feng]', phase: 'qr_ready', statusText: '请使用微信扫描下方二维码确认登录', detailLines: ['凭证目录: /data/docker/feng/state/weixin'], qrUrl: 'https://ilinkai.weixin.qq.com/qr/abcdef1234567890', scroll: 0 } };
+    const qrState = { ...baseState, modal: { kind: 'weixin_qr', title: '微信扫码登录 [main]', phase: 'qr_ready', statusText: '请使用微信扫描下方二维码确认登录', detailLines: ['凭证目录: /home/user/.lightspace/instances/main/state/weixin'], qrUrl: 'https://ilinkai.weixin.qq.com/qr/abcdef1234567890', scroll: 0 } };
     assertFrameFits(renderPanelFrame(qrState, { cols, rows, now }), cols, `qr@${cols}`);
 
     // 5. Note editor modal + mouse hit targets
@@ -3565,14 +3586,19 @@ test('入站插件注册表：配置归一化、启停、优先级排序与异�
   assert.match(buildWeixinHelp(['日报投稿 <内容>：记录到 dailynews']), /插件指令[\s\S]*- 日报投稿 <内容>：记录到 dailynews/);
 });
 
-test("echo-example 内置示例插件：拦截前缀消息直接回复，不进 Router", async () => {
-  const echoMod = await import("../plugins/echo-example.mjs");
-  const plugin = echoMod.default;
-  assert.equal(plugin.id, "echo-example");
-  assert.equal(plugin.match({ text: "ping hello" }, { config: { prefix: "ping" } }), true);
-  assert.equal(plugin.match({ text: "hello" }, { config: { prefix: "ping" } }), false);
-  const res = await plugin.handle({ text: "ping lightspace" }, { config: { prefix: "ping" } });
-  assert.deepEqual(res, { handled: true, reply: "pong: lightspace" });
+test("echo-example 内置示例插件：经插件注册表加载后拦截前缀消息直接回复，不进 Router", async () => {
+  const registry = await createPluginRegistry({ plugins: { enabled: ["echo-example"], config: { "echo-example": { prefix: "ping" } } } });
+  assert.deepEqual(registry.errors, []);
+  assert.equal(registry.plugins[0].id, "echo-example");
+  assert.deepEqual(await registry.dispatch({ text: "hello", source: "weixin" }), { handled: false });
+  const res = await registry.dispatch({ text: "ping lightspace", source: "weixin" });
+  assert.equal(res.handled, true);
+  assert.equal(res.plugin, "echo-example");
+  assert.equal(res.reply, "pong: lightspace");
+  assert.deepEqual(registry.helpLines(), ["ping <内容>：示例插件：拦截以指定前缀开头的微信消息并直接回复，不消耗 Router 上下文"]);
+
+  const custom = await createPluginRegistry({ plugins: [{ id: "echo-example", prefix: "嗨" }] });
+  assert.equal((await custom.dispatch({ text: "嗨" })).reply, "pong (Light Space is running)");
 });
 
 test('tmux paneDead uses list-panes and treats missing window, empty stdout, or dead pane as dead', async () => {

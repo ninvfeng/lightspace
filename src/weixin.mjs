@@ -1,10 +1,37 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atomicWriteFileSync, privateDir, uid } from './runtime.mjs';
+import { renderQrHalfBlocks } from './qrcode.mjs';
+import { createBuiltinWeixinModules } from './weixin-ilink.mjs';
 
+// Optional override: path to an external pi-weixin-bridge `src/` directory.
+// When empty (default), Light Space uses its built-in zero-dependency iLink bridge.
 export const DEFAULT_WEIXIN_BRIDGE_SRC = process.env.LIGHTSPACE_WEIXIN_BRIDGE || '';
+
+export function isExternalBridgeDir(srcDir) {
+  return Boolean(srcDir && existsSync(join(srcDir, 'weixin-auth.ts')));
+}
+
+/**
+ * Credential dir for an instance: explicit `weixin.stateDir`, else the instance's `state/weixin`
+ * (the built-in bridge never uses a shared global store). Only an external bridge with
+ * `stateDir` unset keeps using that bridge's own shared store (returns null).
+ */
+export function resolveWeixinStateDir(cfg, instancePaths) {
+  if (cfg?.weixin?.stateDir) return cfg.weixin.stateDir;
+  if (isExternalBridgeDir(cfg?.weixin?.bridgeSrc)) return null;
+  return instancePaths?.weixinState || null;
+}
+
+/**
+ * Describe which Weixin bridge an instance will use (for doctor / status output).
+ * @returns {{ kind: 'builtin'|'external'|'external-missing', bridgeSrc: string }}
+ */
+export function describeWeixinBridge(bridgeSrc = DEFAULT_WEIXIN_BRIDGE_SRC) {
+  if (!bridgeSrc) return { kind: 'builtin', bridgeSrc: '' };
+  return { kind: isExternalBridgeDir(bridgeSrc) ? 'external' : 'external-missing', bridgeSrc };
+}
 
 const LOCK_HEARTBEAT_INTERVAL_MS = 10000;
 const LOCK_TIMEOUT_MS = 30000;
@@ -255,8 +282,10 @@ export function createLocalWeixinStore(stateDir) {
   };
 }
 
-export async function loadWeixinModules(srcDir = DEFAULT_WEIXIN_BRIDGE_SRC) {
-  if (!srcDir || !existsSync(join(srcDir, 'weixin-auth.ts'))) return null;
+export async function loadWeixinModules(srcDir = DEFAULT_WEIXIN_BRIDGE_SRC, { builtinFallback = true, downloadDir } = {}) {
+  if (!isExternalBridgeDir(srcDir)) {
+    return builtinFallback ? createBuiltinWeixinModules({ downloadDir }) : null;
+  }
   const load = name => import(pathToFileURL(join(srcDir, name)).href);
   const [auth, api, lock, messaging, media, inbound, typing] = await Promise.all([
     load('weixin-auth.ts'),
@@ -270,23 +299,14 @@ export async function loadWeixinModules(srcDir = DEFAULT_WEIXIN_BRIDGE_SRC) {
   return { auth, api, lock, messaging, media, inbound, typing };
 }
 
-export function renderQrTerminal(url, bridgeSrc = DEFAULT_WEIXIN_BRIDGE_SRC) {
+// `bridgeSrc` is accepted for backward compatibility; rendering is always built in.
+export function renderQrTerminal(url, _bridgeSrc = DEFAULT_WEIXIN_BRIDGE_SRC) {
   if (!url) return null;
-  const candidates = [
-    join(dirname(bridgeSrc), 'node_modules', 'qrcode-terminal', 'lib', 'main.js'),
-    join(dirname(bridgeSrc), 'node_modules', 'qrcode-terminal'),
-  ];
-  const req = createRequire(import.meta.url);
-  for (const modPath of candidates) {
-    if (!existsSync(modPath)) continue;
-    try {
-      const qrcodeTerminal = req(modPath);
-      let rendered = '';
-      qrcodeTerminal.generate(url, { small: true }, qr => { rendered = qr; });
-      if (rendered) return rendered;
-    } catch {}
+  try {
+    return renderQrHalfBlocks(url, { ecc: 'M', margin: 2 });
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function sleepAbortable(ms, signal) {
@@ -324,9 +344,12 @@ export async function runWeixinQRLogin({
   }
   const wxModules = weixinModules || await loadWeixinModules(bridgeSrc);
   if (!wxModules?.api) {
-    throw new Error(`未找到 pi-weixin-bridge 模块：${bridgeSrc}`);
+    throw new Error(`未找到微信桥接模块：${bridgeSrc || '(内置)'}`);
   }
   const store = stateDir ? createLocalWeixinStore(stateDir) : wxModules.auth;
+  if (!store) {
+    throw new Error('未配置微信凭证目录（weixin.stateDir），请先运行 `lightspace setup` 初始化实例');
+  }
 
   onStatus('start', '正在获取微信登录二维码...');
   let qrResponse = await wxModules.api.getQRCode(DEFAULT_BOT_TYPE);
@@ -426,7 +449,7 @@ export async function logoutWeixinAccount({
   const store = stateDir
     ? createLocalWeixinStore(stateDir)
     : (weixinModules?.auth || (await loadWeixinModules(bridgeSrc))?.auth);
-  if (!store) throw new Error(`未找到微信认证存储：${stateDir || bridgeSrc}`);
+  if (!store) throw new Error(`未找到微信认证存储：${stateDir || bridgeSrc || '(未配置 weixin.stateDir)'}`);
 
   const accounts = store.getLoggedInAccounts();
   const targets = accountId
@@ -442,7 +465,7 @@ export async function createWeixinAdapter(options = {}) {
   const log = options.log || (() => {});
   const onMessage = options.onMessage || (() => {});
   const onSystemEvent = options.onSystemEvent || (() => {});
-  const stateDir = options.stateDir ? resolve(options.stateDir) : null;
+  let stateDir = options.stateDir ? resolve(options.stateDir) : null;
   const replyTargetFile = options.replyTargetFile ? resolve(options.replyTargetFile) : null;
   const preferredAccountId = options.accountId || null;
   const loginCmdHint = options.instanceName
@@ -451,11 +474,24 @@ export async function createWeixinAdapter(options = {}) {
 
   const wxModules = options.weixinModules !== undefined
     ? options.weixinModules
-    : await loadWeixinModules(options.bridgeSrc || DEFAULT_WEIXIN_BRIDGE_SRC).catch(err => {
-        log(`加载 pi-weixin-bridge 失败：${err.message}`);
+    : await loadWeixinModules(options.bridgeSrc || DEFAULT_WEIXIN_BRIDGE_SRC, {
+        // Per-instance inbound attachment dir: instances never share /tmp/weixin-inbound.
+        downloadDir: (options.stateDir || options.fallbackStateDir)
+          ? join(resolve(options.stateDir || options.fallbackStateDir), 'inbound')
+          : undefined,
+      }).catch(err => {
+        log(`加载微信桥接模块失败：${err.message}`);
         return null;
       });
+  if (options.weixinModules === undefined) {
+    const bridgeInfo = describeWeixinBridge(options.bridgeSrc || DEFAULT_WEIXIN_BRIDGE_SRC);
+    if (bridgeInfo.kind === 'external-missing') {
+      log(`weixin.bridgeSrc 目录无效（${bridgeInfo.bridgeSrc}），已改用内置微信桥接`);
+    }
+  }
 
+  // Built-in bridge has no shared store: fall back to the instance's own state dir.
+  if (!stateDir && wxModules?.builtin && options.fallbackStateDir) stateDir = resolve(options.fallbackStateDir);
   const localStore = stateDir ? createLocalWeixinStore(stateDir) : null;
   const authStore = localStore || wxModules?.auth || null;
   const lockStore = localStore || wxModules?.lock || null;
@@ -589,7 +625,9 @@ export async function createWeixinAdapter(options = {}) {
 
   async function connect() {
     if (!wxModules || !authStore || !lockStore) {
-      state.lastConnectError = '未找到 pi-weixin-bridge 模块';
+      state.lastConnectError = wxModules
+        ? '未配置微信凭证目录（weixin.stateDir）'
+        : '未找到微信桥接模块';
       return { connected: false, error: state.lastConnectError };
     }
     if (state.isConnected) {
@@ -644,11 +682,13 @@ export async function createWeixinAdapter(options = {}) {
     const target = resolveReplyTarget();
     return {
       available: !!wxModules,
+      bridge: wxModules ? (wxModules.builtin ? 'builtin' : 'external') : null,
       connected: state.isConnected,
       accountId: state.currentAccount?.accountId || null,
       accountIds: accounts.map(a => a.accountId),
       loggedInAccounts: accounts.length,
       stateDir: stateDir || (wxModules?.auth?.getStateDir?.() ?? null),
+      inboundDir: wxModules?.media?.downloadDir || null,
       hasReplyTarget: !!target.userId,
       lock,
       lastError: state.lastConnectError,
