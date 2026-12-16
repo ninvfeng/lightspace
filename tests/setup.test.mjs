@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSetupConfig, detectEnvironment, formatDoctorReport } from '../src/setup.mjs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { buildSetupConfig, detectEnvironment, formatDoctorReport, runSetupWizard } from '../src/setup.mjs';
 
 test('setup: buildSetupConfig enables only selected subscriptions and disables uninstalled ones', () => {
   const { config, modelsPolicy } = buildSetupConfig({
@@ -48,4 +52,51 @@ test('setup: detectEnvironment & formatDoctorReport work with custom command pro
   assert.match(text, /tmux 3\.4/);
   assert.match(text, /agy/);
   assert.match(text, /claude/);
+});
+
+test('setup: runSetupWizard handles piped multi-line stdin reliably without premature close', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'lightspace-setup-test-'));
+  const prevReg = process.env.LIGHTSPACE_INSTANCES_FILE;
+  process.env.LIGHTSPACE_INSTANCES_FILE = join(tmp, 'instances.json');
+  try {
+    const input = new PassThrough();
+    const outChunks = [];
+    const output = new PassThrough();
+    output.on('data', c => outChunks.push(c.toString('utf8')));
+
+    input.end([
+      'claude',
+      'piped',
+      join(tmp, 'inst-piped'),
+      tmp,
+      'claude,pi',
+      'y',
+      'demo',
+      tmp,
+      'Demo project',
+      'n',
+      '',
+    ].join('\n'));
+
+    const fakeProbe = (bin) => {
+      if (bin === 'tmux') return { installed: true, path: '/usr/bin/tmux', version: 'tmux 3.6' };
+      if (bin === 'claude' || bin === 'pi') return { installed: true, path: `/usr/bin/${bin}`, version: `${bin} 1.0` };
+      return { installed: false, path: null, version: null };
+    };
+
+    const res = await runSetupWizard({ input, output, probeCommand: fakeProbe });
+    assert.equal(res.instance, 'piped');
+    assert.equal(res.config.router.client, 'claude');
+    assert.equal(res.config.projects.length, 1);
+    assert.equal(res.config.projects[0].id, 'demo');
+    assert.equal(res.config.weixin.enabled, false);
+
+    const savedCfg = JSON.parse(readFileSync(res.configPath, 'utf8'));
+    assert.equal(savedCfg.tmuxSession, 'lightspace-piped');
+    assert.match(outChunks.join(''), /Light Space 初始化完成/);
+  } finally {
+    if (prevReg === undefined) delete process.env.LIGHTSPACE_INSTANCES_FILE;
+    else process.env.LIGHTSPACE_INSTANCES_FILE = prevReg;
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

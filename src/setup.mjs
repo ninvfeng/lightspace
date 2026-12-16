@@ -225,7 +225,9 @@ export function formatDoctorReport(report) {
   if (!report.node.ok) tips.push('请升级 Node.js 至 24.0.0 或更高版本。');
   if (!report.tmux.installed) tips.push('请安装 tmux（例如 apt install tmux 或 brew install tmux）。');
   if (!report.routerCandidates.length) tips.push('未检测到可用的 Router CLI，请先安装并登录 agy、claude 或 pi 中的至少一个。');
-  if (!report.configExists) tips.push('运行 `lightspace setup` 通过交互式引导完成初始化。');
+  if (!report.configExists || report.instancesCount === 0) {
+    tips.push('运行 `lightspace setup` 通过交互式引导完成个性化初始化并注册实例。');
+  }
   if (report.weixin.enabled && !report.weixin.bridgeAvailable) {
     tips.push('已开启微信但未找到 bridgeSrc，请在 lightspace.json 设置 weixin.bridgeSrc 或环境变量 LIGHTSPACE_WEIXIN_BRIDGE。');
   }
@@ -234,6 +236,46 @@ export function formatDoctorReport(report) {
     for (const t of tips) lines.push(`  • ${t}`);
   }
   return lines.join('\n');
+}
+
+function createPromptReader(input, output) {
+  const rl = createInterface({ input, output, terminal: Boolean(input.isTTY) });
+  const bufferedLines = [];
+  const waiters = [];
+  let closed = false;
+
+  rl.on('line', line => {
+    if (waiters.length) {
+      waiters.shift()(line);
+    } else {
+      bufferedLines.push(line);
+    }
+  });
+  rl.on('close', () => {
+    closed = true;
+    while (waiters.length) waiters.shift()(null);
+  });
+
+  return {
+    async ask(prompt, defVal = '') {
+      const suffix = defVal ? ` [${defVal}]` : '';
+      output.write(`${prompt}${suffix}: `);
+      let line;
+      if (bufferedLines.length) {
+        line = bufferedLines.shift();
+      } else if (closed) {
+        line = '';
+      } else {
+        line = await new Promise(resolve => waiters.push(resolve));
+      }
+      if (!input.isTTY && line !== null) output.write('\n');
+      const trimmed = String(line ?? '').trim();
+      return trimmed || defVal;
+    },
+    close() {
+      rl.close();
+    },
+  };
 }
 
 export async function runSetupWizard({
@@ -283,13 +325,9 @@ export async function runSetupWizard({
   const projects = [];
 
   if (!yes) {
-    const rl = createInterface({ input, output });
+    const reader = createPromptReader(input, output);
     try {
-      const ask = async (prompt, defVal = '') => {
-        const suffix = defVal ? ` [${defVal}]` : '';
-        const ans = (await rl.question(`${prompt}${suffix}: `)).trim();
-        return ans || defVal;
-      };
+      const ask = (prompt, defVal = '') => reader.ask(prompt, defVal);
 
       write('Step 2/4 · 指定 Router（主控 CLI）与工作台位置');
       const routerOptions = SUPPORTED_CLIS.filter(c => c.routerCapable).map(c => c.id);
@@ -340,7 +378,7 @@ export async function runSetupWizard({
         );
       }
     } finally {
-      rl.close();
+      reader.close();
     }
   }
 
