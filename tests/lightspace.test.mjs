@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ensureAgyHooksConfig,
@@ -90,7 +91,7 @@ async function startLightspaceService(opts = {}) {
 }
 
 before(() => {
-  tmpRoot = mkdtempSync('/data/docker/tmp/lightspace-test-');
+  tmpRoot = mkdtempSync(join(tmpdir(), 'lightspace-test-'));
   for (const k of ISOLATED_ENV_KEYS) delete process.env[k];
   process.env.LIGHTSPACE_STATE = join(tmpRoot, 'state');
   mkdirSync(process.env.LIGHTSPACE_STATE, { recursive: true });
@@ -1744,7 +1745,7 @@ test('claude worker launch matches alias c proxy and env isolation', () => {
     process.env[k] = v;
   }
   try {
-    const launch = buildWorkerLaunch('claude', '/data/docker', 'claude/claude-opus-5-5', 'http://127.0.0.1:7890', {
+    const launch = buildWorkerLaunch('claude', '/tmp', 'claude/claude-opus-5-5', 'http://127.0.0.1:7890', {
       LIGHTSPACE_ROLE: 'worker',
     });
     assert.equal(launch.env.http_proxy, 'http://127.0.0.1:7890');
