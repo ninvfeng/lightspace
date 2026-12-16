@@ -10,6 +10,7 @@ import { reloadService } from './cli.mjs';
 import { rpcCall } from './client.mjs';
 import { categoryLabel, NOTE_CATEGORIES, normalizeCategory, normalizeTags } from './notes.mjs';
 import { loadConfig } from './runtime.mjs';
+import { readUsage } from './usage.mjs';
 import { renderQrTerminal, runWeixinQRLogin } from './weixin.mjs';
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
@@ -577,7 +578,28 @@ function listScrollStart(selectedIdx, total, visibleRows) {
   return Math.max(0, Math.min(selectedIdx - Math.floor(visibleRows / 2), Math.max(0, total - visibleRows)));
 }
 
-export function buildClientFlatRows(capabilities) {
+function shortDuration(ms) {
+  return formatDuration(ms).replace(/(\d+m)\d+s$/, '$1');
+}
+
+function usageColor(pct) {
+  return pct < 60 ? C.gray : pct < 85 ? C.yellow : C.red + C.bold;
+}
+
+// 套餐已用量一行：「Gemini 5h 14% 3h2m · 7d 37% 3d21h」，缓存超过 6 小时未更新时附带更新时间
+export function formatUsageLine(group, now = Date.now()) {
+  const parts = group.windows.map(w => {
+    const num = Number.isInteger(w.pct) ? `${w.pct}` : w.pct.toFixed(w.pct < 10 ? 1 : 0);
+    const reset = w.resetAt ? ` ${C.dim}${shortDuration(w.resetAt * 1000 - now)}${C.reset}` : '';
+    return `${w.label} ${usageColor(w.pct)}${num}%${C.reset}${reset}`;
+  });
+  const age = group.ts ? now - group.ts * 1000 : 0;
+  const stale = age > 6 * 3600_000 ? ` ${C.dim}(${shortDuration(age)}前)${C.reset}` : '';
+  const label = group.label ? `${group.label} ` : '已用 ';
+  return `    ${C.dim}${label}${C.reset}${parts.join(`${C.dim} · ${C.reset}`)}${stale}`;
+}
+
+export function buildClientFlatRows(capabilities, usage = null, now = Date.now()) {
   const clients = capabilities?.clients || [];
   const flatRows = [];
   if (!clients.length) {
@@ -602,8 +624,19 @@ export function buildClientFlatRows(capabilities) {
         cliIdx: idx,
       });
     }
+    if (!disabled) {
+      for (const group of usage?.[cli.id] || []) {
+        flatRows.push({ text: formatUsageLine(group, now), cliIdx: idx });
+      }
+    }
   });
   return flatRows;
+}
+
+// 选中 CLI 的首行在扁平行中的位置（每个 CLI 占的行数随模型/用量行变化）
+function clientRowAnchor(flatRows, cliIdx) {
+  const i = flatRows.findIndex(r => r.cliIdx === cliIdx);
+  return i >= 0 ? i : 0;
 }
 
 function panelBrandLabel(status, compact = false) {
@@ -754,7 +787,7 @@ export function computeLayout(state, { cols = 110, rows = 30 } = {}) {
   const workers = buildWorkerEntries(state?.status);
   const tasks = buildTaskEntries(state?.status);
   const notes = buildNoteEntries(state?.status, state?.noteCategory || 'all');
-  const clientFlatRows = buildClientFlatRows(state?.capabilities);
+  const clientFlatRows = buildClientFlatRows(state?.capabilities, state?.usage);
   const notesCount = state?.status?.notesCount ?? (state?.status?.notes?.length || 0);
   let workersBox;
   let tasksBox;
@@ -766,7 +799,7 @@ export function computeLayout(state, { cols = 110, rows = 30 } = {}) {
     const leftW = Math.floor(width / 2);
     const rightW = width - leftW;
     const workersH = clamp(workers.length + 2, 4, Math.max(4, Math.floor(remaining * 0.35)));
-    const clientsH = clamp(clientFlatRows.length + 2, 3, Math.max(3, Math.floor(remaining * 0.25)));
+    const clientsH = clamp(clientFlatRows.length + 2, 3, Math.max(3, Math.floor(remaining * 0.4)));
     const tasksH = Math.max(4, remaining - workersH - clientsH);
     notesBox = { x: 1, y: top, width: leftW, height: remaining };
     workersBox = { x: leftW + 1, y: top, width: rightW, height: workersH };
@@ -774,7 +807,7 @@ export function computeLayout(state, { cols = 110, rows = 30 } = {}) {
     clientsBox = { x: leftW + 1, y: top + workersH + tasksH, width: rightW, height: remaining - workersH - tasksH };
   } else {
     let workersH = clamp(workers.length + 2, 3, Math.max(3, Math.floor(remaining * 0.26)));
-    let clientsH = clamp(clientFlatRows.length + 2, 3, Math.max(3, Math.floor(remaining * 0.16)));
+    let clientsH = clamp(clientFlatRows.length + 2, 3, Math.max(3, Math.floor(remaining * 0.22)));
     let notesH = Math.max(5, Math.floor(remaining * 0.36));
     let tasksH = remaining - workersH - clientsH - notesH;
     if (tasksH < 4) {
@@ -799,7 +832,7 @@ export function computeLayout(state, { cols = 110, rows = 30 } = {}) {
 
   clientsBox.listStartY = clientsBox.y + 1;
   clientsBox.bodyH = Math.max(1, clientsBox.height - 2);
-  clientsBox.scrollStart = listScrollStart((state?.clientIdx || 0) * 2, clientFlatRows.length, clientsBox.bodyH);
+  clientsBox.scrollStart = listScrollStart(clientRowAnchor(clientFlatRows, state?.clientIdx || 0), clientFlatRows.length, clientsBox.bodyH);
 
   tasksBox.listStartY = tasksBox.y + 2; // 1 边框 + 1 表头
   tasksBox.bodyH = Math.max(1, tasksBox.height - 3);
@@ -911,7 +944,7 @@ export function hitTestPanel(state, x, y, dims) {
     return { zone: 'workers', itemIdx: listHit(layout.workersBox, y, workers.length), layout };
   }
   if (pointInBox(x, y, layout.clientsBox)) {
-    const flatRows = buildClientFlatRows(state?.capabilities);
+    const flatRows = buildClientFlatRows(state?.capabilities, state?.usage);
     const rowIdx = listHit(layout.clientsBox, y, flatRows.length);
     return { zone: 'clients', itemIdx: rowIdx >= 0 ? flatRows[rowIdx].cliIdx : -1, layout };
   }
@@ -1029,13 +1062,13 @@ function renderWorkersBox(entries, width, height, { focused, selectedIdx, now })
   return lines;
 }
 
-function renderClientsBox(capabilities, width, height, { focused, selectedIdx }) {
+function renderClientsBox(capabilities, width, height, { focused, selectedIdx, usage = null, now = Date.now() }) {
   const lines = [sectionBorder('可用 CLI 与模型', width, focused)];
   const innerW = Math.max(0, width - 2);
   const bodyH = Math.max(1, height - 2);
-  const flatRows = buildClientFlatRows(capabilities);
+  const flatRows = buildClientFlatRows(capabilities, usage, now);
 
-  const start = listScrollStart(selectedIdx * 2, flatRows.length, bodyH);
+  const start = listScrollStart(clientRowAnchor(flatRows, selectedIdx), flatRows.length, bodyH);
   for (let i = 0; i < bodyH; i++) {
     const row = flatRows[start + i];
     if (!row) {
@@ -1840,7 +1873,7 @@ export function renderPanelFrame(state, { cols = 110, rows = 30, now = Date.now(
     }));
     place(notesBox, renderNotesBox(state, layout, { focused: state.focus === 'notes' }));
     place(clientsBox, renderClientsBox(state.capabilities, clientsBox.width, clientsBox.height, {
-      focused: state.focus === 'clients', selectedIdx: state.clientIdx || 0,
+      focused: state.focus === 'clients', selectedIdx: state.clientIdx || 0, usage: state.usage, now,
     }));
   }
 
@@ -1868,6 +1901,7 @@ export async function runPanel() {
   const state = {
     status: null,
     capabilities: null,
+    usage: null,
     error: null,
     focus: 'workers',
     workerIdx: 0,
@@ -2112,6 +2146,7 @@ export async function runPanel() {
     if (refreshing || closed) return;
     refreshing = true;
     try {
+      state.usage = readUsage();
       const next = await rpcCall('status', {}, { timeoutMs: 3000 });
       const nextPid = next?.service?.pid || null;
       if (lastServicePid && nextPid && nextPid !== lastServicePid) {

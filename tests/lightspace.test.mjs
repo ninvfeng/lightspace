@@ -43,8 +43,10 @@ import { classifyTask, createModelScheduler, detectRateLimitError, targetUsageFo
 import { categoryLabel, createNotesStore, normalizeCategory, normalizeTags } from '../src/notes.mjs';
 import { createDecisionsStore, detectWorkerAsk } from '../src/decisions.mjs';
 import { computeRoutePriors, createEventLog } from '../src/events.mjs';
+import { readUsage } from '../src/usage.mjs';
 import {
   applyNoteEditorKey,
+  buildClientFlatRows,
   buildNoteEntries,
   NOTE_FILTER_ORDER,
   computeLayout,
@@ -4344,6 +4346,39 @@ test('router-hook: Stop hook retries reading transcript_full.jsonl when flush is
     assert.equal(calls[0].params.stepIndex, 2);
   } finally {
     clearTimeout(timer);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('panel usage: reads agy/claude statusline caches and shows used % under each CLI', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ls-usage-'));
+  const now = 1_800_000_000_000;
+  const nowSec = now / 1000;
+  const paths = { claude: join(dir, 'claude.json'), agy: join(dir, 'agy.json'), };
+  writeFileSync(paths.claude, JSON.stringify({ ts: nowSec - 60, five_hour: { pct: 12.4, reset_at: nowSec + 7200 }, seven_day: { pct: 50, reset_at: nowSec - 1 } }));
+  writeFileSync(paths.agy, JSON.stringify({ ts: nowSec - 8 * 3600, gemini: { five_hour: { pct: 90, reset_at: null } }, claude: { seven_day: { pct: 3, reset_at: nowSec + 86400 * 2 } } }));
+  try {
+    const usage = readUsage({ now, paths });
+    assert.equal(usage.claude[0].windows[0].pct, 12.4);
+    // 重置时间已过视为清零
+    assert.deepEqual(usage.claude[0].windows[1], { key: 'seven_day', label: '7d', pct: 0, resetAt: null });
+    assert.deepEqual(usage.agy.map(g => g.label), ['Gemini', 'Claude']);
+    assert.deepEqual(readUsage({ now, paths: { claude: join(dir, 'nope'), agy: join(dir, 'nope2') } }), {});
+
+    const caps = { clients: [
+      { id: 'agy', installed: true, version: '1', models: ['m1'] },
+      { id: 'claude', installed: true, version: '2' },
+      { id: 'pi', installed: true, version: '3', enabled: false },
+    ] };
+    const rows = buildClientFlatRows(caps, usage, now).map(r => ({ text: stripAnsi(r.text).trim(), cliIdx: r.cliIdx }));
+    assert.deepEqual(rows.slice(1, 4), [
+      { text: 'm1', cliIdx: 0 },
+      { text: 'Gemini 5h 90% (8h前)', cliIdx: 0 },
+      { text: 'Claude 7d 3% 2d (8h前)', cliIdx: 0 },
+    ]);
+    assert.deepEqual(rows[5], { text: '已用 5h 12% 2h · 7d 0%', cliIdx: 1 });
+    assert.equal(rows.length, 7);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
