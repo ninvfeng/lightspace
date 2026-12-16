@@ -67,6 +67,8 @@ const ISOLATED_ENV_KEYS = [
   'LIGHTSPACE_CONFIG',
   'LIGHTSPACE_HOME',
   'LIGHTSPACE_INSTANCE',
+  'LIGHTSPACE_INSTANCES_FILE',
+  'LIGHTSPACE_MODEL_POLICY',
   'LIGHTSPACE_SUPERVISED',
   'LIGHTSPACE_SUPERVISOR_PID',
 ];
@@ -94,6 +96,7 @@ before(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), 'lightspace-test-'));
   for (const k of ISOLATED_ENV_KEYS) delete process.env[k];
   process.env.LIGHTSPACE_STATE = join(tmpRoot, 'state');
+  process.env.LIGHTSPACE_INSTANCES_FILE = join(tmpRoot, 'empty-instances.json');
   mkdirSync(process.env.LIGHTSPACE_STATE, { recursive: true });
 });
 
