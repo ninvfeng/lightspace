@@ -105,23 +105,29 @@ export const ROUTER_MCP_TOOLS = [
   },
   {
     name: 'space_decision',
-    description: '「已拍板决定」：只记用户明确拍板的决定（带原话），之后同类问题直接照办不再问。每个作用域最多 15 条，冲突时用 supersedes 替换旧决定',
+    description: '「已拍板决定」：只记用户明确拍板的决定（带原话），之后同类问题直接照办不再问。每个作用域最多 15 条，冲突时用 supersedes 替换旧决定；支持区分适用侧（router 仅调度对话 / worker 仅干活执行 / both 双侧）、标签、精简文案与 tidy 整理',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'list', 'delete'], description: '传了 rule 默认 add，否则默认 list' },
-        rule: { type: 'string', description: 'add：提炼后的一句话规则（如「demo 项目改动不需要二次确认即可发布到测试环境」）' },
-        quote: { type: 'string', description: 'add：用户的原话' },
+        action: { type: 'string', enum: ['add', 'list', 'update', 'delete', 'restore', 'tidy'], description: '操作类型：传了 rule 且无 id 默认 add，有 id 且无 action 默认 update，否则默认 list' },
+        rule: { type: 'string', description: 'add/update：提炼后的一句话规则（如「demo 项目改动不需要二次确认即可发布到测试环境」）' },
+        quote: { type: 'string', description: 'add/update：用户的原话' },
         kind: { type: 'string', enum: ['do', 'dont'], description: 'do=定的事（默认），dont=不做的事/拒绝过的' },
         scope: { type: 'string', description: 'global（默认）或项目 ID' },
-        supersedes: { type: 'array', items: { type: 'string' }, description: '可选：被本条替换的旧决定 ID' },
-        id: { type: 'string', description: 'delete：要撤销的决定 ID' },
+        appliesTo: { type: 'string', enum: ['router', 'worker', 'both'], description: '可选：适用侧（router=仅调度/模型/通知/笔记/定时策略，不注入 Worker；worker=仅执行侧；both=双侧；不传则自动判断）' },
+        tags: { type: 'array', items: { type: 'string' }, description: '可选：主题标签（如 deploy/go/docker/testing/browser/wechat/web），辅助按任务精准匹配' },
+        summary: { type: 'string', description: '可选：给 Worker 的精简短文案（≤100字），不传则自动提炼' },
+        pinned: { type: 'boolean', description: '可选：true 时标记为受保护长期规则，自动整理绝不归档' },
+        supersedes: { type: 'array', items: { type: 'string' }, description: 'add：被本条替换的旧决定 ID' },
+        id: { type: 'string', description: 'update/delete/restore：目标决定 ID' },
+        dryRun: { type: 'boolean', description: 'tidy：true 时仅预览整理建议，不落盘' },
+        staleTempDays: { type: 'number', description: 'tidy：临时规则过期提醒天数（默认 14）' },
       },
     },
   },
   {
     name: 'space_schedule',
-    description: '管理 Light Space 定时任务（周期任务用标准 5 位 cron；单次任务用 runAt / delayMinutes / delaySeconds，无需 cron；默认 Asia/Shanghai 时区）：所有定时巡检/延迟提醒/过夜监测都应通过它创建；支持查看、新增、修改、启停、删除与立即执行（动作类型：weixin_image 拉图发微信 / router 发指令给 Router / worker 派发给项目 Worker）',
+    description: '管理 Light Space 定时任务（周期任务用标准 5 位 cron；单次任务用 runAt / delayMinutes / delaySeconds，无需 cron；默认 Asia/Shanghai 时区）：所有定时巡检/延迟提醒/过夜监测都应通过它创建；支持查看、新增、修改、启停、删除与立即执行（动作类型：weixin_image 拉图发微信 / router 发指令给 Router / worker 派发给项目 Worker / decisions_tidy 定期整理已拍板决定）',
     inputSchema: {
       type: 'object',
       properties: {
@@ -141,7 +147,7 @@ export const ROUTER_MCP_TOOLS = [
         enabled: { type: 'boolean', description: '是否启用' },
         taskAction: {
           type: 'object',
-          description: '动作配置：{ type: "weixin_image", url, timeoutMs?, retries?, caption?, detailUrl? } 或 { type: "router", text } 或 { type: "worker", project, text, client?, model? }',
+          description: '动作配置：{ type: "weixin_image", url, timeoutMs?, retries?, caption?, detailUrl? } 或 { type: "router", text } 或 { type: "worker", project, text, client?, model? } 或 { type: "decisions_tidy", dryRun?, notifyRouter?, staleTempDays? }',
         },
       },
     },
@@ -203,10 +209,13 @@ export async function handleMcpRequest(msg, options = {}) {
         else throw new Error(`不支持的 space_note action：${action}`);
       }
       else if (name === 'space_decision') {
-        const action = args.action || (args.rule ? 'add' : 'list');
+        const action = args.action || (args.id && (args.rule !== undefined || args.appliesTo !== undefined || args.tags !== undefined || args.summary !== undefined || args.pinned !== undefined) ? 'update' : (args.rule ? 'add' : 'list'));
         if (action === 'add') data = await call('decisions_add', { ...args, source: 'router' });
         else if (action === 'list') data = await call('decisions_list', args);
+        else if (action === 'update') data = await call('decisions_update', args);
         else if (action === 'delete') data = await call('decisions_delete', { id: args.id });
+        else if (action === 'restore') data = await call('decisions_restore', { id: args.id });
+        else if (action === 'tidy') data = await call('decisions_tidy', { dryRun: args.dryRun, staleTempDays: args.staleTempDays, notifyRouter: false, trigger: 'router' });
         else throw new Error(`不支持的 space_decision action：${action}`);
       }
       else if (name === 'space_schedule') {

@@ -394,6 +394,7 @@ export function createWorkerManager(options = {}) {
       if (needFreshWindow) {
         worker.session = uid();
         worker.seenTurns = new Set();
+        worker.injectedDecisionKeys = new Set();
         worker.lastNativeReplyAt = 0;
         worker.firstSubmittedAt = 0;
         worker.lastCompletion = null;
@@ -416,12 +417,34 @@ export function createWorkerManager(options = {}) {
         });
       }
 
-      // 新会话或「已拍板决定」有变化时，把本项目 + 全局决定附在任务前面（热窗口不重复注入）
+      // 按项目、任务类型与需求内容定向筛选少量高相关决定（热窗口内跳过已注入过的同版本条目；无相关项则不附带）
       let payload = task.request;
-      const decisions = getDecisionsPrompt(task.project) || { rev: 0, text: '' };
-      if (decisions.text && (needFreshWindow || worker.decisionsRev !== decisions.rev)) {
-        payload = `${decisions.text}\n\n---\n${task.request}`;
+      if (!(worker.injectedDecisionKeys instanceof Set)) worker.injectedDecisionKeys = new Set();
+      const projMeta = findProject(task.project);
+      const decisions = getDecisionsPrompt(task.project, {
+        project: task.project,
+        projectDescription: projMeta?.description || '',
+        text: task.request,
+        taskType: task.taskType,
+        complexity: task.complexity,
+        client: task.client,
+        model: task.model,
+        excludeKeys: needFreshWindow ? [] : [...worker.injectedDecisionKeys],
+      }) || { rev: 0, text: '' };
+      const usesTargetedKeys = Array.isArray(decisions.versionKeys);
+      const shouldInject = usesTargetedKeys
+        ? Boolean(decisions.text)
+        : Boolean(decisions.text && (needFreshWindow || worker.decisionsRev !== decisions.rev));
+      if (shouldInject) {
+        payload = `${task.request}\n\n${decisions.text}`;
         task.decisionsInjected = true;
+        if (Array.isArray(decisions.ids) && decisions.ids.length) {
+          task.injectedDecisionIds = decisions.ids;
+        }
+        if (usesTargetedKeys) {
+          for (const k of decisions.versionKeys) worker.injectedDecisionKeys.add(k);
+        }
+        persistTasks();
       }
       worker.decisionsRev = decisions.rev;
       worker.lastSent = payload;
@@ -640,6 +663,7 @@ export function createWorkerManager(options = {}) {
         lastNativeReplyAt: w.lastNativeReplyAt || 0,
         lastCompletion: w.lastCompletion || null,
         decisionsRev: w.decisionsRev ?? 0,
+        injectedDecisionKeys: w.injectedDecisionKeys instanceof Set ? [...w.injectedDecisionKeys].slice(-64) : [],
         lastSent: typeof w.lastSent === 'string' ? w.lastSent.slice(0, 4000) : '',
         seenTurns: w.seenTurns instanceof Set ? [...w.seenTurns].slice(-TURN_HISTORY_LIMIT) : [],
       }));
@@ -677,6 +701,7 @@ export function createWorkerManager(options = {}) {
         submittedAt: Number(entry.submittedAt) || 0,
         lastCompletion: entry.lastCompletion || null,
         decisionsRev: Number(entry.decisionsRev) || 0,
+        injectedDecisionKeys: new Set(Array.isArray(entry.injectedDecisionKeys) ? entry.injectedDecisionKeys : []),
         lastSent: entry.lastSent || runningTask?.request || '',
         taskId: busy ? runningTask.id : null,
         busy,

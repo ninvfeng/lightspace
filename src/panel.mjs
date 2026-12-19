@@ -1157,6 +1157,7 @@ function scheduleAction(action = {}) {
   if (action.type === 'weixin_image') return `微信图片 · ${scheduleText(action.url)}`;
   if (action.type === 'router') return `Router · ${scheduleText(action.text)}`;
   if (action.type === 'worker') return `Worker:${scheduleText(action.project)} · ${scheduleText(action.text)}`;
+  if (action.type === 'decisions_tidy') return `整理决定 · ${action.dryRun ? '预演' : '自动归类/去重'}${action.notifyRouter !== false ? ' + 复核提醒' : ''}`;
   return scheduleText(action.type || '—');
 }
 
@@ -1182,6 +1183,9 @@ export function buildScheduleDetail(s) {
         `超时: ${formatDuration(action.timeoutMs)} · 重试: ${action.retries ?? 0} 次 · 间隔: ${formatDuration(action.retryDelayMs)}`,
         ...(action.caption ? [`附言: ${scheduleText(action.caption)}`] : []),
         ...(action.detailUrl ? [`详情链接: ${scheduleText(action.detailUrl)}`] : []),
+      ] : []),
+      ...(action.type === 'decisions_tidy' ? [
+        `模式: ${action.dryRun ? '预演 (dry-run)' : '自动整理'} · 提醒 Router 复核: ${action.notifyRouter !== false ? '是' : '否'} · 临时规则提醒天数: ${action.staleTempDays ?? 14} 天`,
       ] : []),
       ...(action.client || action.model ? [`CLI/模型: ${scheduleText(action.client || 'auto')} / ${scheduleText(action.model || 'default')}`] : []),
       '', '── 执行记录 ──', ...(history.length ? history : ['暂无记录']),

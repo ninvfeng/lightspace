@@ -15,7 +15,7 @@ import {
 } from './runtime.mjs';
 import { rpcCall } from './client.mjs';
 import { categoryLabel, createNotesStore } from './notes.mjs';
-import { createDecisionsStore, kindLabel } from './decisions.mjs';
+import { appliesToLabel, createDecisionsStore, effectiveAppliesTo, effectiveTags, formatTidyReport, kindLabel } from './decisions.mjs';
 import { computeRoutePriors, createEventLog, formatPriors } from './events.mjs';
 import {
   createLocalWeixinStore,
@@ -447,9 +447,9 @@ export async function main(argv = process.argv.slice(2)) {
       '进阶：',
       '  lightspace instances       查看本机所有实例          lightspace init <名称> [--dir --workspace --tmux --default] 快速创建额外实例',
       '  lightspace quota [sub]     模型额度节奏（quota / set / reset / test）',
-      '  lightspace schedules [sub] 定时任务（list / run / enable / disable / delete <id>）',
+      '  lightspace schedules [sub] 定时任务（list / add-decisions-tidy / run / enable / disable / delete <id>）',
       '  lightspace notes [sub]     轻量笔记（add / edit / delete / archive / unarchive）',
-      '  lightspace decisions [sub] 已拍板决定（add <规则> [--quote 原话] [--dont] [--scope 项目] / delete <id>）',
+      '  lightspace decisions [sub] 已拍板决定（list / add / update / delete / restore / tidy / log / preview）',
       '  lightspace why [任务ID]    溯源一次派发为何选这个模型；不带参数看已学到的路由先验',
       '',
       '全局选项：',
@@ -891,24 +891,72 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'decisions') {
-    const sub = rest[0] || 'list';
+    const knownSubs = new Set(['list', 'add', 'update', 'edit', 'delete', 'rm', 'restore', 'tidy', 'log', 'preview']);
+    const hasSub = rest[0] && knownSubs.has(rest[0]);
+    const sub = hasSub ? rest[0] : 'list';
+    const argStart = hasSub ? 1 : 0;
     const running = await isRunning();
     const store = running ? null : createDecisionsStore();
     const opts = { pos: [] };
-    for (let i = 1; i < rest.length; i++) {
+    for (let i = argStart; i < rest.length; i++) {
       const a = rest[i];
       if (a === '--quote' && rest[i + 1] !== undefined) opts.quote = rest[++i];
       else if (a === '--scope' && rest[i + 1] !== undefined) opts.scope = rest[++i];
       else if (a === '--replace' && rest[i + 1] !== undefined) opts.supersedes = rest[++i].split(',');
+      else if (a === '--rule' && rest[i + 1] !== undefined) opts.rule = rest[++i];
+      else if (a === '--summary' && rest[i + 1] !== undefined) opts.summary = rest[++i];
+      else if ((a === '--applies-to' || a === '--target') && rest[i + 1] !== undefined) opts.appliesTo = rest[++i];
+      else if (a === '--tags' && rest[i + 1] !== undefined) opts.tags = rest[++i].split(',').map(s => s.trim()).filter(Boolean);
+      else if (a === '--project' && rest[i + 1] !== undefined) opts.project = rest[++i];
+      else if (a === '--text' && rest[i + 1] !== undefined) opts.text = rest[++i];
+      else if (a === '--type' && rest[i + 1] !== undefined) opts.taskType = rest[++i];
+      else if (a === '--client' && rest[i + 1] !== undefined) opts.client = rest[++i];
+      else if (a === '--limit' && rest[i + 1] !== undefined) opts.limit = Number(rest[++i]);
+      else if (a === '--stale-days' && rest[i + 1] !== undefined) opts.staleTempDays = Number(rest[++i]);
       else if (a === '--dont') opts.kind = 'dont';
+      else if (a === '--do') opts.kind = 'do';
+      else if (a === '--pin') opts.pinned = true;
+      else if (a === '--unpin') opts.pinned = false;
+      else if (a === '--dry-run') opts.dryRun = true;
+      else if (a === '--notify-router') opts.notifyRouter = true;
+      else if (a === '--retired') opts.includeRetired = true;
       else if (a === '--json') opts.json = true;
       else opts.pos.push(a);
     }
     if (sub === 'add') {
-      const rule = opts.pos.join(' ').trim();
-      if (!rule) throw new Error('用法：lightspace decisions add <规则> [--quote 原话] [--dont] [--scope 项目ID] [--replace D001,D002]');
-      const payload = { rule, quote: opts.quote, kind: opts.kind, scope: opts.scope, supersedes: opts.supersedes, source: 'cli' };
+      const rule = (opts.rule ?? opts.pos.join(' ')).trim();
+      if (!rule) throw new Error('用法：lightspace decisions add <规则> [--quote 原话] [--dont] [--scope 项目ID] [--applies-to router|worker|both] [--tags a,b] [--summary 短文案] [--pin] [--replace D001,D002]');
+      const payload = {
+        rule,
+        quote: opts.quote,
+        kind: opts.kind,
+        scope: opts.scope,
+        supersedes: opts.supersedes,
+        appliesTo: opts.appliesTo,
+        tags: opts.tags,
+        summary: opts.summary,
+        pinned: opts.pinned,
+        source: 'cli',
+      };
       const res = running ? await rpcCall('decisions_add', payload) : store.add(payload);
+      console.log(JSON.stringify(res.decision, null, 2));
+      return;
+    }
+    if (sub === 'update' || sub === 'edit') {
+      const id = opts.pos[0];
+      if (!id) throw new Error('用法：lightspace decisions update <id> [--rule 规则] [--summary 短文案] [--applies-to router|worker|both] [--tags a,b] [--scope 项目ID] [--pin|--unpin]');
+      const payload = {
+        id,
+        ...(opts.rule !== undefined ? { rule: opts.rule } : {}),
+        ...(opts.quote !== undefined ? { quote: opts.quote } : {}),
+        ...(opts.kind !== undefined ? { kind: opts.kind } : {}),
+        ...(opts.scope !== undefined ? { scope: opts.scope } : {}),
+        ...(opts.appliesTo !== undefined ? { appliesTo: opts.appliesTo } : {}),
+        ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
+        ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+        ...(opts.pinned !== undefined ? { pinned: opts.pinned } : {}),
+      };
+      const res = running ? await rpcCall('decisions_update', payload) : store.update(id, payload);
       console.log(JSON.stringify(res.decision, null, 2));
       return;
     }
@@ -919,9 +967,76 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
-    const list = running ? (await rpcCall('decisions_list', {})).decisions : store.list();
-    if (opts.json || rest.includes('--json')) {
-      console.log(JSON.stringify(list, null, 2));
+    if (sub === 'restore') {
+      const id = opts.pos[0];
+      if (!id) throw new Error('用法：lightspace decisions restore <id>');
+      const res = running ? await rpcCall('decisions_restore', { id }) : { restored: true, decision: store.restore(id) };
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === 'tidy') {
+      const payload = {
+        dryRun: Boolean(opts.dryRun),
+        notifyRouter: Boolean(opts.notifyRouter),
+        ...(opts.staleTempDays ? { staleTempDays: opts.staleTempDays } : {}),
+        trigger: 'cli',
+      };
+      const res = running
+        ? await rpcCall('decisions_tidy', payload)
+        : (() => {
+            const report = store.tidy(payload);
+            return { ok: true, report, formatted: formatTidyReport(report) };
+          })();
+      if (opts.json) {
+        console.log(JSON.stringify(res.report || res, null, 2));
+        return;
+      }
+      console.log(res.formatted || formatTidyReport(res.report));
+      if (res.notifiedRouter) console.log('\n已将待复核建议投递至 Router。');
+      return;
+    }
+    if (sub === 'log') {
+      const limit = opts.limit || 10;
+      const logs = running ? (await rpcCall('decisions_tidy_log', { limit })).logs : store.getTidyLog(limit);
+      if (opts.json) {
+        console.log(JSON.stringify(logs, null, 2));
+        return;
+      }
+      if (!logs.length) {
+        console.log('暂无整理日志（可运行 `lightspace decisions tidy --dry-run` 预览整理）');
+        return;
+      }
+      for (const entry of logs) {
+        const ts = new Date(entry.at).toLocaleString('zh-CN', { hour12: false });
+        console.log(`- [${ts}] trigger=${entry.trigger}  活跃=${entry.beforeCount}→${entry.afterCount}  变更=${entry.changesCount}  待复核=${entry.findingsCount}`);
+      }
+      return;
+    }
+    if (sub === 'preview') {
+      const text = (opts.text ?? opts.pos.join(' ')).trim();
+      const project = opts.project || opts.scope || null;
+      const payload = {
+        project,
+        text,
+        ...(opts.taskType ? { taskType: opts.taskType } : {}),
+        ...(opts.client ? { client: opts.client } : {}),
+      };
+      const res = running ? await rpcCall('decisions_preview', payload) : store.selectForTask(payload);
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(`项目=${project || '(global)'}  匹配=${res.matchedCount}  选中=${res.ids.length}${res.ids.length ? ` (${res.ids.join(', ')})` : ''}`);
+      console.log(res.text || '（无相关决定，本次任务不会附带补充提示）');
+      return;
+    }
+
+    const res = running
+      ? await rpcCall('decisions_list', { scope: opts.scope, kind: opts.kind, appliesTo: opts.appliesTo, includeRetired: opts.includeRetired })
+      : { decisions: store.list({ scope: opts.scope, kind: opts.kind, appliesTo: opts.appliesTo }), ...(opts.includeRetired ? { retired: store.listRetired(30) } : {}) };
+    const list = res.decisions || [];
+    if (opts.json) {
+      console.log(JSON.stringify(opts.includeRetired ? res : list, null, 2));
       return;
     }
     if (!list.length) {
@@ -930,8 +1045,19 @@ export async function main(argv = process.argv.slice(2)) {
     }
     for (const d of list) {
       const date = new Date(d.createdAt).toISOString().slice(0, 10);
+      const side = appliesToLabel(effectiveAppliesTo(d));
+      const tags = effectiveTags(d);
+      const tagStr = tags.length ? ` {${tags.slice(0, 4).join(',')}}` : '';
+      const pinStr = d.pinned ? ' [固定]' : '';
       const quote = d.quote ? `  「${d.quote}」` : '';
-      console.log(`- [${d.id}] [${kindLabel(d.kind)}] [${d.scope === 'global' ? '全局' : d.scope}] ${d.rule}  (${date})${quote}`);
+      console.log(`- [${d.id}] [${kindLabel(d.kind)}] [${d.scope === 'global' ? '全局' : d.scope}] [${side}]${pinStr} ${d.rule}${tagStr}  (${date})${quote}`);
+    }
+    if (opts.includeRetired && res.retired?.length) {
+      console.log('\n已归档决定（可用 `lightspace decisions restore <id>` 还原）：');
+      for (const d of res.retired) {
+        const why = d.retiredReason ? `${d.retiredReason}${d.retiredBy ? `→${d.retiredBy}` : ''}` : 'retired';
+        console.log(`- [${d.id}] [${d.scope === 'global' ? '全局' : d.scope}] (${why}) ${d.rule}`);
+      }
     }
     return;
   }
@@ -958,7 +1084,10 @@ export async function main(argv = process.argv.slice(2)) {
     if (t) {
       console.log(`${t.id} · ${t.project} · ${t.taskType || '-'}/${t.complexity || '-'} · ${t.profileId || `${t.client}/${t.model || 'default'}`} · ${t.state}`);
       console.log(`请求：${String(t.request || '').slice(0, 120)}`);
-      console.log(`选型理由：${t.routeReason || '-'}${t.decisionsInjected ? '（已附已拍板决定）' : ''}`);
+      const decNote = t.decisionsInjected
+        ? `（已附已拍板决定${t.injectedDecisionIds?.length ? `: ${t.injectedDecisionIds.join(',')}` : ''}）`
+        : '';
+      console.log(`选型理由：${t.routeReason || '-'}${decNote}`);
       if (t.candidates?.length) {
         console.log('候选：' + t.candidates.map(c => `${c.id}=${c.score}${c.learned ? `(learned${c.learned > 0 ? '+' : ''}${c.learned})` : ''}`).join('  '));
       }
@@ -979,6 +1108,32 @@ export async function main(argv = process.argv.slice(2)) {
     const running = await isRunning();
     if (!running) {
       throw new Error('Light Space 服务未运行，请先执行 `lightspace up`');
+    }
+    if (sub === 'add-decisions-tidy') {
+      let name = '每日整理已拍板决定';
+      let cron = '30 3 * * *';
+      let timezone = 'Asia/Shanghai';
+      let dryRun = false;
+      let notifyRouter = true;
+      let staleTempDays = 14;
+      for (let i = 1; i < rest.length; i++) {
+        const a = rest[i];
+        if (a === '--name' && rest[i + 1] !== undefined) name = rest[++i];
+        else if (a === '--cron' && rest[i + 1] !== undefined) cron = rest[++i];
+        else if (a === '--timezone' && rest[i + 1] !== undefined) timezone = rest[++i];
+        else if (a === '--stale-days' && rest[i + 1] !== undefined) staleTempDays = Number(rest[++i]);
+        else if (a === '--dry-run') dryRun = true;
+        else if (a === '--no-router') notifyRouter = false;
+      }
+      const res = await rpcCall('schedules_add', {
+        name,
+        cron,
+        timezone,
+        enabled: true,
+        action: { type: 'decisions_tidy', dryRun, notifyRouter, staleTempDays },
+      });
+      console.log(JSON.stringify(res.schedule, null, 2));
+      return;
     }
     if (sub === 'run') {
       const id = rest[1];

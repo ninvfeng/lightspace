@@ -28,7 +28,7 @@ export const RELOAD_EXIT_CODE = 75;
 import { probeCapabilities } from './capabilities.mjs';
 import { createModelScheduler } from './model-scheduler.mjs';
 import { createNotesStore } from './notes.mjs';
-import { createDecisionsStore, detectWorkerAsk } from './decisions.mjs';
+import { createDecisionsStore, detectWorkerAsk, formatTidyReport } from './decisions.mjs';
 import { computeRoutePriors, createEventLog } from './events.mjs';
 import { createTmux, dismissFeedbackPrompt, isFeedbackPrompt, isIdleScreen, parseAgyStatusBar, visibleScreen } from './tmux.mjs';
 import { createWeixinAdapter } from './weixin.mjs';
@@ -450,10 +450,10 @@ export async function startLightspaceService(options = {}) {
     getConfig: () => config,
     scheduler: modelScheduler,
     eventLog,
-    getDecisionsPrompt: project => ({
-      rev: decisionsStore.rev(),
-      text: decisionsStore.formatForPrompt({ scopes: ['global', project] }),
-    }),
+    getDecisionsPrompt: (project, taskContext) => decisionsStore.selectForTask(
+      taskContext || { project },
+      { excludeKeys: taskContext?.excludeKeys },
+    ),
     socketPath,
     log,
     onRuntimeChange: () => persistRuntime(),
@@ -484,6 +484,42 @@ export async function startLightspaceService(options = {}) {
     },
   });
 
+  function runDecisionsTidy({ dryRun = false, notifyRouter = true, staleTempDays = 14, trigger = 'schedule', scheduleId, scheduleName } = {}) {
+    const report = decisionsStore.tidy({ dryRun, trigger, staleTempDays });
+    const summary = `整理完成（${dryRun ? '预演' : '已生效'}）：活跃 ${report.beforeCount}→${report.afterCount}，变更 ${report.changes.length} 项，待复核 ${report.findings.length} 项`;
+    log(`已拍板决定整理 [${trigger}${scheduleId ? `:${scheduleId}` : ''}]：${summary}`);
+    if (!dryRun) {
+      try {
+        eventLog.append('decisions.tidied', {
+          trigger,
+          ...(scheduleId ? { scheduleId } : {}),
+          beforeCount: report.beforeCount,
+          afterCount: report.afterCount,
+          changesCount: report.changes.length,
+          findingsCount: report.findings.length,
+        });
+      } catch {}
+    }
+    let notifiedRouter = false;
+    if (notifyRouter && !dryRun && report.findings.length > 0) {
+      const findingLines = report.findings.slice(0, 12).map(f => `- [${f.type}] (${(f.ids || []).join(', ')}) ${f.message}`);
+      const extra = report.findings.length > 12 ? `\n- ... 其余 ${report.findings.length - 12} 项可用 space_decision(action=tidy, dryRun=true) 查看` : '';
+      const label = scheduleName ? `[定时任务:${scheduleName}] ` : '';
+      const prompt = [
+        `${label}每日「已拍板决定」巡检发现 ${report.findings.length} 项待整理/复核建议（${summary}）：`,
+        ...findingLines,
+        extra,
+        '请按以下安全边界处理：',
+        '1. 对明显重复/同主题可合并或旧名称残留的条目，可用 space_decision（action=update 或 add+supersedes）合并精炼，务必保留原始语义与用户原话、标好 appliesTo（router/worker/both）与简短 summary；',
+        '2. 严禁静默删除关键长期规则或你不确定的临时暂停规则；若存在需要用户拍板确认的冲突/过期暂停，整理完后简短汇总提醒用户；',
+        '3. 若只是完成常规整理、无须打扰用户，请以 [NO_REPLY] 开头静默回复。',
+      ].filter(Boolean).join('\n');
+      enqueue({ source: 'system', text: prompt });
+      notifiedRouter = true;
+    }
+    return { ok: true, report, summary, notifiedRouter, formatted: formatTidyReport(report) };
+  }
+
   const scheduleManager = options.scheduleManager || createScheduleManager({
     filePath: p.schedules,
     seedPresets: options.seedPresetSchedules !== false,
@@ -494,6 +530,7 @@ export async function startLightspaceService(options = {}) {
     sendWeixinText: text => weixin.sendText(text),
     enqueueRouter: item => enqueue({ source: 'system', text: item.text }),
     dispatchWorker: params => workerManager.send(params),
+    runDecisionsTidy: opts => runDecisionsTidy({ ...opts, trigger: 'schedule' }),
   });
 
   function persistRuntime() {
@@ -1333,7 +1370,13 @@ export async function startLightspaceService(options = {}) {
     }
 
     // 已拍板决定
-    if (method === 'decisions_list') return { decisions: decisionsStore.list({ scope: params.scope, kind: params.kind }), total: decisionsStore.count() };
+    if (method === 'decisions_list') {
+      return {
+        decisions: decisionsStore.list({ scope: params.scope, kind: params.kind, appliesTo: params.appliesTo }),
+        ...(params.includeRetired ? { retired: decisionsStore.listRetired(params.retiredLimit || 30) } : {}),
+        total: decisionsStore.count(),
+      };
+    }
     if (method === 'decisions_add') {
       const res = decisionsStore.add({
         rule: params.rule,
@@ -1341,14 +1384,66 @@ export async function startLightspaceService(options = {}) {
         kind: params.kind,
         scope: params.scope,
         supersedes: params.supersedes,
+        appliesTo: params.appliesTo,
+        tags: params.tags,
+        summary: params.summary,
+        pinned: params.pinned,
         source: params.source || 'router',
       });
       log(`记录已拍板决定 ${res.decision.id}${res.replaced.length ? `（替换 ${res.replaced.join(',')}）` : ''}: ${res.decision.rule}`);
       return { ...res, total: decisionsStore.count() };
     }
+    if (method === 'decisions_update') {
+      const res = decisionsStore.update(params.id, {
+        ...(params.rule !== undefined ? { rule: params.rule } : {}),
+        ...(params.quote !== undefined ? { quote: params.quote } : {}),
+        ...(params.kind !== undefined ? { kind: params.kind } : {}),
+        ...(params.scope !== undefined ? { scope: params.scope } : {}),
+        ...(params.appliesTo !== undefined ? { appliesTo: params.appliesTo } : {}),
+        ...(params.tags !== undefined ? { tags: params.tags } : {}),
+        ...(params.summary !== undefined ? { summary: params.summary } : {}),
+        ...(params.pinned !== undefined ? { pinned: params.pinned } : {}),
+      });
+      if (res.changed) log(`更新已拍板决定 ${res.decision.id}: ${res.decision.rule}`);
+      return { ...res, total: decisionsStore.count() };
+    }
     if (method === 'decisions_delete') {
-      const removed = decisionsStore.remove(params.id);
+      const removed = decisionsStore.remove(params.id, params.reason || 'revoked');
       return { deleted: true, id: removed.id, total: decisionsStore.count() };
+    }
+    if (method === 'decisions_restore') {
+      const restored = decisionsStore.restore(params.id);
+      log(`恢复已归档决定 ${restored.id}: ${restored.rule}`);
+      return { restored: true, decision: restored, total: decisionsStore.count() };
+    }
+    if (method === 'decisions_tidy') {
+      return runDecisionsTidy({
+        dryRun: Boolean(params.dryRun),
+        notifyRouter: Boolean(params.notifyRouter),
+        staleTempDays: params.staleTempDays,
+        trigger: params.trigger || 'manual',
+      });
+    }
+    if (method === 'decisions_tidy_log') {
+      return { logs: decisionsStore.getTidyLog(params.limit || 10) };
+    }
+    if (method === 'decisions_preview') {
+      const proj = params.project
+        ? (config.projects || []).find(pr => pr.id === params.project || (pr.aliases || []).includes(params.project))
+        : null;
+      return decisionsStore.selectForTask({
+        project: proj?.id || params.project || null,
+        projectDescription: proj?.description || params.projectDescription || '',
+        text: params.text || '',
+        taskType: params.taskType || '',
+        complexity: params.complexity || '',
+        client: params.client || '',
+        model: params.model || '',
+      }, {
+        maxItems: params.maxItems,
+        maxChars: params.maxChars,
+        maxItemChars: params.maxItemChars,
+      });
     }
     if (method === 'decisions_prompt') return { text: decisionsStore.formatForPrompt({ scopes: params.scopes || [] }) };
 

@@ -296,7 +296,18 @@ export function normalizeAction(raw) {
       ...(raw.newSession ? { newSession: true } : {}),
     };
   }
-  throw new Error(`不支持的定时任务动作类型 "${type}"（支持 weixin_image / router / worker）`);
+  if (type === 'decisions_tidy') {
+    const staleTempDays = Number.isFinite(Number(raw.staleTempDays))
+      ? Math.max(1, Math.min(365, Math.floor(Number(raw.staleTempDays))))
+      : 14;
+    return {
+      type: 'decisions_tidy',
+      dryRun: raw.dryRun === true,
+      notifyRouter: raw.notifyRouter !== false,
+      staleTempDays,
+    };
+  }
+  throw new Error(`不支持的定时任务动作类型 "${type}"（支持 weixin_image / router / worker / decisions_tidy）`);
 }
 
 function sleep(ms) {
@@ -323,6 +334,9 @@ export function createScheduleManager(options = {}) {
   });
   const dispatchWorker = options.dispatchWorker || (async () => {
     throw new Error('未配置 Worker 派发通道');
+  });
+  const runDecisionsTidy = options.runDecisionsTidy || (async () => {
+    throw new Error('未配置已拍板决定整理通道');
   });
 
   let store = {
@@ -656,6 +670,17 @@ export function createScheduleManager(options = {}) {
         ...(action.newSession ? { newSession: true } : {}),
       });
       return `已派发至 Worker ${res?.project || action.project} (${res?.taskId || 'ok'})`;
+    }
+
+    if (action.type === 'decisions_tidy') {
+      const res = await runDecisionsTidy({
+        dryRun: action.dryRun === true,
+        notifyRouter: action.notifyRouter !== false,
+        staleTempDays: action.staleTempDays,
+        scheduleId: item.id,
+        scheduleName: item.name,
+      });
+      return res?.summary || '已完成已拍板决定整理';
     }
 
     throw new Error(`未知动作类型：${action.type}`);
