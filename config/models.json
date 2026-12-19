@@ -18,7 +18,7 @@
   "pools": {
     "agy": {
       "label": "Antigravity (agy)",
-      "share": 40,
+      "share": 35,
       "costScale": 1,
       "unitName": "u",
       "windows": {
@@ -28,7 +28,7 @@
     },
     "claude": {
       "label": "Claude Code",
-      "share": 35,
+      "share": 30,
       "costScale": 1,
       "unitName": "u",
       "windows": {
@@ -36,9 +36,19 @@
         "7d": { "durationDays": 7, "budget": 120, "mode": "rolling" }
       }
     },
+    "codex": {
+      "label": "OpenAI Codex",
+      "share": 20,
+      "costScale": 1,
+      "unitName": "u",
+      "windows": {
+        "5h": { "durationHours": 5, "budget": 25, "mode": "rolling" },
+        "7d": { "durationDays": 7, "budget": 150, "mode": "rolling" }
+      }
+    },
     "codebuddy": {
       "label": "CodeBuddy",
-      "share": 15,
+      "share": 10,
       "costScale": 5,
       "unitName": "pts",
       "windows": {
@@ -47,7 +57,7 @@
     },
     "pi": {
       "label": "Pi Agent",
-      "share": 10,
+      "share": 5,
       "costScale": 1,
       "unitName": "u",
       "windows": {
@@ -96,6 +106,27 @@
         "light": 82,
         "chore": 80,
         "general": 92
+      }
+    },
+    {
+      "id": "codex/default",
+      "client": "codex",
+      "model": null,
+      "pool": "codex",
+      "enabled": true,
+      "priority": 88,
+      "costMultiplier": 1.0,
+      "strengths": ["important", "backend", "frontend", "general"],
+      "avoid": [],
+      "fit": {
+        "important": 93,
+        "writing": 86,
+        "backend": 95,
+        "frontend": 90,
+        "frontend_small": 86,
+        "light": 82,
+        "chore": 80,
+        "general": 91
       }
     },
     {

@@ -13,6 +13,7 @@ import {
   DEFAULT_NO_PROXY,
   ensureAgyHooksConfig,
   ensureAgyMcpConfig,
+  ensureCodexHooksConfig,
   loadConfig,
   mergeNoProxy,
   paths,
@@ -283,6 +284,10 @@ export async function startLightspaceService(options = {}) {
     ensureAgyMcpConfig();
     ensureAgyHooksConfig();
   }
+  const configureCodex = options.configureCodex ?? options.configureAgy;
+  if (configureCodex !== false && (config.router?.client || 'agy') === 'codex') {
+    ensureCodexHooksConfig();
+  }
 
   // Durable inbound queue (Weixin messages, Worker reports, CLI sends)
   let inbox = [];
@@ -450,6 +455,7 @@ export async function startLightspaceService(options = {}) {
     getConfig: () => config,
     scheduler: modelScheduler,
     eventLog,
+    configureCodex,
     getDecisionsPrompt: (project, taskContext) => decisionsStore.selectForTask(
       taskContext || { project },
       { excludeKeys: taskContext?.excludeKeys },
@@ -464,6 +470,8 @@ export async function startLightspaceService(options = {}) {
     nativeHookGraceMs: options.nativeHookGraceMs,
     fallbackGraceMs: options.fallbackGraceMs,
     noBusyMinMs: options.noBusyMinMs,
+    submitConfirmMs: options.submitConfirmMs,
+    maxSubmitRetries: options.maxSubmitRetries,
     disableTmuxFallback: options.disableTmuxFallback,
     onWorkerReply: ({ type, project, status, text, task, taskId }) => {
       // Worker 在等决定时打上「提问」标记，交给 Router 先按已拍板决定自行判断
@@ -968,7 +976,10 @@ export async function startLightspaceService(options = {}) {
         routerContext.begin(client, screen, request);
         persistRuntime();
         try {
-          await tmux.sendText(router.paneId || target, '/compact', { submit: true });
+          await tmux.sendText(router.paneId || target, '/compact', {
+            submit: true,
+            ...(router.client === 'codex' ? { submitDelayMs: 200 } : {}),
+          });
         } catch (err) {
           // A failed send may have already written or submitted the command.
           // Keep the interlock until the editor can safely accept a new prompt.
@@ -1002,7 +1013,9 @@ export async function startLightspaceService(options = {}) {
       }
 
       try {
-        await tmux.sendText(router.paneId || target, prompt, { submit: true });
+        await tmux.sendText(router.paneId || target, prompt, router.client === 'codex'
+          ? { submit: true, bracketedPaste: true, submitDelayMs: 200 }
+          : { submit: true });
         const delivered = new Set(batch);
         inbox = inbox.filter(item => !delivered.has(item));
         persistInbox();

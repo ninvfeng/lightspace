@@ -1,12 +1,27 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { atomicWriteFileSync, cleanEnv, DEFAULT_NO_PROXY, mergeNoProxy, paths, privateDir, uid } from './runtime.mjs';
+import { atomicWriteFileSync, cleanEnv, DEFAULT_NO_PROXY, ensureCodexHooksConfig, mergeNoProxy, paths, privateDir, uid } from './runtime.mjs';
 import { requireClientAdapter } from './clients.mjs';
 import { createModelScheduler, detectRateLimitError } from './model-scheduler.mjs';
 import { CORRECTION_WINDOW_MS } from './events.mjs';
-import { dismissFeedbackPrompt, isBusyScreen, isFeedbackPrompt, isIdleScreen, visibleScreen } from './tmux.mjs';
+import {
+  dismissFeedbackPrompt,
+  getPromptBoxInfo,
+  hasUnsubmittedDraft,
+  isBusyScreen,
+  isFeedbackPrompt,
+  isIdleScreen,
+  isReadyScreen,
+  isTrustPrompt,
+  resolveTrustPromptKeys,
+  visibleScreen,
+} from './tmux.mjs';
 
-const NATIVE_SOURCES = { agy: 'agy-hook', pi: 'pi-ext', claude: 'claude-hook' };
+const NATIVE_SOURCES = { agy: 'agy-hook', pi: 'pi-ext', claude: 'claude-hook', codex: 'codex-hook' };
 const TURN_HISTORY_LIMIT = 256;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*m/g;
+const CODEX_BANNER_LINE_RE = /^(?:>_\s*OpenAI Codex\b|permissions:\s+\S|←\s*for agents\b|⚠\s*\d+\s*warnings?\b|To get started, describe a task\b|\/(?:init|status|permissions|model|review)\s+-\s+)/i;
+const CODEX_MODEL_FOOTER_RE = /^(?:GPT|o[134]|codex|claude|gemini)\S*(?:\s+\S+){0,3}\s*·\s*(?:\/|~|[A-Za-z]:\\|\d+%\s*(?:left|context)\b)/i;
+const BRAILLE_ART_ONLY_RE = /^[⠀-⣿\s]+$/;
 
 export function buildWorkerLaunch(client, cwd, model, proxy, envExtra, noProxy) {
   const effectiveProxy = proxy || '';
@@ -26,30 +41,82 @@ export function buildWorkerLaunch(client, cwd, model, proxy, envExtra, noProxy) 
   return { cmd, env };
 }
 
-function extractFallbackReply(beforeScreen, afterScreen, promptText) {
+function buildSendOpts(client, payload, humanPacing) {
+  if (client === 'codex') {
+    const sizeBoost = Math.min(280, Math.floor(String(payload || '').length / 20));
+    return {
+      submit: true,
+      bracketedPaste: true,
+      submitDelayMs: humanPacing ? 220 + sizeBoost : 220,
+      jitterMs: humanPacing ? 180 : 0,
+    };
+  }
+  return {
+    submit: true,
+    submitDelayMs: humanPacing ? 80 : 40,
+    jitterMs: humanPacing ? 120 : 0,
+  };
+}
+
+function cleanLine(line) {
+  return String(line || '').replace(ANSI_ESCAPE_RE, '').trim();
+}
+
+export function hasSubmittedPromptEcho(beforeScreen, afterScreen, promptText, client = 'agy') {
+  const firstLine = String(promptText || '').trim().split('\n').map(l => l.trim()).find(Boolean) || '';
+  const anchor = firstLine.slice(0, Math.min(firstLine.length, 16));
+  if (anchor.length < 2) return false;
+  const outsideLines = screen => {
+    const box = getPromptBoxInfo(screen);
+    if (box) {
+      return client === 'codex'
+        ? [...box.aboveLines, ...box.footerLines]
+        : box.aboveLines;
+    }
+    return visibleScreen(screen, 40).split('\n').map(cleanLine).filter(Boolean);
+  };
+  const countMatches = lines => lines.filter(l => l.includes(anchor)).length;
+  return countMatches(outsideLines(afterScreen)) > countMatches(outsideLines(beforeScreen));
+}
+
+export function extractFallbackReplyDetails(beforeScreen, afterScreen, promptText, { cwd } = {}) {
   const beforeLines = new Set(
-    visibleScreen(beforeScreen, 40).split('\n').map(l => l.trim()).filter(Boolean),
+    visibleScreen(beforeScreen, 40).split('\n').map(cleanLine).filter(Boolean),
   );
   const promptHead = String(promptText || '').trim().split('\n')[0]?.slice(0, 40) || '';
+  const normalizedCwd = cwd ? String(cwd).trim() : '';
   // 投递内容（含注入的「已拍板决定」前缀）回显在屏幕上的行不算回复
   const sentLines = new Set(String(promptText || '').split('\n').map(l => l.trim()).filter(l => l.length >= 6));
-  const afterLines = visibleScreen(afterScreen, 35)
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l =>
-      l &&
-      !beforeLines.has(l) &&
-      !/^[─-]{8,}$/.test(l) &&
-      !sentLines.has(l) &&
-      !l.includes('? for shortcuts') &&
-      !l.includes('bypass permissions on') &&
-      !/^[>❯]\s*(?:↵\s*send)?$/.test(l) &&
-      !/^[>❯]\s+.+\s+↵\s*send$/.test(l) &&
-      !/^\d+(?:\.\d+)?%\/\d+k\b/.test(l) &&
-      (!promptHead || !l.includes(promptHead)),
-    );
+  const box = getPromptBoxInfo(afterScreen);
+  const candidateLines = box
+    ? box.aboveLines.slice(-35)
+    : visibleScreen(afterScreen, 35).split('\n').map(cleanLine).filter(Boolean);
+  const afterLines = candidateLines.filter(l =>
+    l &&
+    !beforeLines.has(l) &&
+    !/^[─-]{8,}$/.test(l) &&
+    !sentLines.has(l) &&
+    !l.includes('? for shortcuts') &&
+    !l.includes('bypass permissions on') &&
+    !/^[>❯›]\s*(?:↵\s*send)?$/.test(l) &&
+    !/^[>❯›]\s+.+\s+↵\s*send$/.test(l) &&
+    !/^›\s+Ask Codex to do anything$/i.test(l) &&
+    !/^\d+(?:\.\d+)?%\/\d+k\b/.test(l) &&
+    !CODEX_BANNER_LINE_RE.test(l) &&
+    !CODEX_MODEL_FOOTER_RE.test(l) &&
+    !BRAILLE_ART_ONLY_RE.test(l) &&
+    (!normalizedCwd || l !== normalizedCwd) &&
+    (!promptHead || !l.includes(promptHead)),
+  );
   const text = afterLines.slice(-15).join('\n').trim();
-  return text || '(Worker 已完成当前回合，可用 space_worker inspect 查看完整输出)';
+  return {
+    hasContent: text.length > 0,
+    text: text || '(Worker 已完成当前回合，可用 space_worker inspect 查看完整输出)',
+  };
+}
+
+export function extractFallbackReply(beforeScreen, afterScreen, promptText, opts = {}) {
+  return extractFallbackReplyDetails(beforeScreen, afterScreen, promptText, opts).text;
 }
 
 export function createWorkerManager(options = {}) {
@@ -62,6 +129,8 @@ export function createWorkerManager(options = {}) {
   const scheduler = options.scheduler || createModelScheduler({ getConfig, log });
   const eventLog = options.eventLog || { append: () => {} };
   const getDecisionsPrompt = options.getDecisionsPrompt || (() => ({ rev: 0, text: '' }));
+  const configureCodex = options.configureCodex !== false;
+  let codexHooksEnsured = false;
   const recordEvent = (type, data) => { try { eventLog.append(type, data); } catch {} };
   const p = paths();
 
@@ -153,6 +222,10 @@ export function createWorkerManager(options = {}) {
   async function pollBusyWorkers() {
     if (closed) return;
     const now = Date.now();
+    const submitConfirmMs = options.submitConfirmMs ?? 3500;
+    const maxSubmitRetries = options.maxSubmitRetries ?? 2;
+    const trustRetryMs = options.trustRetryMs ?? 2500;
+    const humanPacing = options.humanPacing ?? (options.pollMs === undefined);
     for (const worker of workers.values()) {
       if (!worker.busy || !worker.target || !worker.taskId) continue;
       if (!worker.dispatchedAt) continue; // Still starting up
@@ -172,6 +245,27 @@ export function createWorkerManager(options = {}) {
       }
       const screen = await tmux.capturePane(target, 120);
       if (!isCurrentTask() || !screen) continue;
+      if (isTrustPrompt(screen) && !isIdleScreen(screen, worker.client)) {
+        const trustState = worker.trustState || (worker.trustState = { attempts: 0, lastSentAt: 0 });
+        if (trustState.attempts < 3 && (!trustState.lastSentAt || now - trustState.lastSentAt >= trustRetryMs)) {
+          const keys = resolveTrustPromptKeys(screen);
+          if (keys?.length) {
+            trustState.lastSentAt = now;
+            trustState.attempts += 1;
+            for (const key of keys) {
+              await tmux.sendKey(target, key).catch(() => {});
+            }
+            log(`已自动确认 Worker ${worker.windowName || worker.project} 目录信任提示`);
+          }
+        }
+        worker.idleSince = 0;
+        worker.idleScreen = '';
+        continue;
+      }
+      if (worker.trustState?.attempts) {
+        worker.trustState.attempts = 0;
+        worker.trustState.lastSentAt = 0;
+      }
       if (isFeedbackPrompt(screen)) {
         const dismissState = worker.feedbackState || (worker.feedbackState = { attempts: 0, lastSentAt: 0 });
         const sent = await dismissFeedbackPrompt(tmux, target, screen, dismissState, {
@@ -188,8 +282,33 @@ export function createWorkerManager(options = {}) {
       }
       if (isBusyScreen(screen)) {
         worker.sawBusy = true;
+        worker.submitConfirmed = true;
         worker.idleSince = 0;
         worker.idleScreen = '';
+        continue;
+      }
+      const task = tasks.find(t => t.id === taskId);
+      const sentPrompt = worker.lastSent || task?.request || '';
+      if (!worker.submitConfirmed && hasUnsubmittedDraft(screen, worker.client, sentPrompt)) {
+        worker.idleSince = 0;
+        worker.idleScreen = '';
+        const sinceLastAttempt = now - Math.max(worker.dispatchedAt, worker.lastSubmitRetryAt || 0);
+        if (sinceLastAttempt >= submitConfirmMs) {
+          if ((worker.submitRetries || 0) < maxSubmitRetries) {
+            worker.submitRetries = (worker.submitRetries || 0) + 1;
+            worker.lastSubmitRetryAt = now;
+            await tmux.sendKey(target, 'Enter').catch(() => {});
+            log(`Worker ${worker.project} (${worker.client}) 输入框残留未提交内容，补发 Enter (第 ${worker.submitRetries} 次)`);
+          } else {
+            handleTurnDone({
+              project: worker.project,
+              taskId,
+              status: 'failed',
+              text: `Worker (${worker.client}) 输入框残留未提交内容，补发 Enter ${worker.submitRetries} 次后仍未能提交，请用 space_worker inspect 检查窗口或重新派发`,
+              source: 'submit-failed',
+            });
+          }
+        }
         continue;
       }
       const idle = isIdleScreen(screen, worker.client);
@@ -198,8 +317,65 @@ export function createWorkerManager(options = {}) {
         worker.idleScreen = '';
         continue;
       }
+
+      const fallback = extractFallbackReplyDetails(worker.preScreen, screen, sentPrompt, {
+        cwd: worker.cwd || task?.cwd,
+      });
+      const promptEchoed = hasSubmittedPromptEcho(worker.preScreen, screen, sentPrompt, worker.client);
+      if (fallback.hasContent || promptEchoed) {
+        worker.submitConfirmed = true;
+      }
+
+      if (!worker.submitConfirmed) {
+        // Never mark a task succeeded while the pane sits on an empty startup/idle screen
+        // with no busy indicator, no user prompt echo, and no meaningful output.
+        worker.idleSince = 0;
+        worker.idleScreen = '';
+        const sinceLastAttempt = now - Math.max(worker.dispatchedAt, worker.lastSubmitRetryAt || 0);
+        if (sinceLastAttempt < submitConfirmMs) continue;
+        if (worker.client === 'codex' && !isReadyScreen(screen, 'codex') && sinceLastAttempt < (options.fallbackReadyMs ?? 12000)) {
+          continue;
+        }
+        if ((worker.submitRetries || 0) < maxSubmitRetries && sentPrompt) {
+          worker.submitRetries = (worker.submitRetries || 0) + 1;
+          worker.preScreen = screen;
+          worker.submittedAt = Date.now();
+          worker.lastSubmitRetryAt = worker.submittedAt;
+          try {
+            await tmux.sendText(target, sentPrompt, buildSendOpts(worker.client, sentPrompt, humanPacing));
+            if (!isCurrentTask()) continue;
+            worker.lastSubmitRetryAt = Date.now();
+            log(`Worker ${worker.project} (${worker.client}) 投递后仍停留在空闲初始状态，未检测到执行或回显，正在重试投递 (第 ${worker.submitRetries} 次)`);
+          } catch (err) {
+            if (!isCurrentTask()) continue;
+            handleTurnDone({
+              project: worker.project,
+              taskId,
+              status: 'failed',
+              text: `Worker (${worker.client}) 重试投递失败：${err.message}`,
+              source: 'submit-retry-error',
+            });
+          }
+          continue;
+        }
+        handleTurnDone({
+          project: worker.project,
+          taskId,
+          status: 'failed',
+          text: `Worker (${worker.client}) 投递并重试 ${worker.submitRetries || 0} 次后仍停留在空闲初始状态，未检测到任务开始执行（已避免误判成功，请用 space_worker inspect 检查窗口或重新派发）`,
+          source: 'submit-unconfirmed',
+        });
+        continue;
+      }
+
       // Give native callbacks a short grace window before scraping the screen.
       const hasNativeHook = Boolean(NATIVE_SOURCES[worker.client]);
+      if (hasNativeHook && !worker.sawBusy && !fallback.hasContent) {
+        // Prompt was echoed, but no busy frame or reply has appeared yet; keep waiting.
+        worker.idleSince = 0;
+        worker.idleScreen = '';
+        continue;
+      }
       const minElapsed = worker.sawBusy ? 0 : (options.noBusyMinMs ?? 5000);
       const graceMs = hasNativeHook
         ? (options.nativeHookGraceMs ?? 2500)
@@ -209,7 +385,7 @@ export function createWorkerManager(options = {}) {
       // active streaming, ticking timers, or scrolling tool output never trigger early completion.
       const stableSnapshot = visibleScreen(screen, 25);
       if (!worker.idleSince || worker.idleScreen !== stableSnapshot) {
-        if (worker.idleSince && worker.idleScreen !== stableSnapshot) {
+        if (worker.idleSince && worker.idleScreen !== stableSnapshot && (fallback.hasContent || worker.sawBusy)) {
           worker.sawBusy = true;
         }
         worker.idleSince = now;
@@ -218,13 +394,11 @@ export function createWorkerManager(options = {}) {
       }
       if (now - worker.idleSince < graceMs) continue;
 
-      const task = tasks.find(t => t.id === taskId);
-      const text = extractFallbackReply(worker.preScreen, screen, worker.lastSent || task?.request);
       handleTurnDone({
         project: worker.project,
         taskId,
         status: 'succeeded',
-        text,
+        text: fallback.text,
         source: 'tmux-fallback',
       });
     }
@@ -372,9 +546,15 @@ export function createWorkerManager(options = {}) {
     };
     worker.busy = true;
     worker.taskId = task.id;
+    worker.cwd = task.cwd;
+    worker.windowName = task.windowName;
     worker.submittedAt = 0;
     worker.dispatchedAt = 0;
     worker.sawBusy = false;
+    worker.submitConfirmed = false;
+    worker.submitRetries = 0;
+    worker.lastSubmitRetryAt = 0;
+    worker.trustState = { attempts: 0, lastSentAt: 0 };
     worker.idleSince = 0;
     worker.idleScreen = '';
     workers.set(task.project, worker);
@@ -387,11 +567,16 @@ export function createWorkerManager(options = {}) {
       const needFreshWindow =
         task.newSession ||
         !worker.target ||
+        worker.ready === false ||
         worker.client !== task.client ||
         worker.model !== task.model ||
         (await tmux.paneDead(worker.target));
 
       if (needFreshWindow) {
+        if (task.client === 'codex' && configureCodex && !codexHooksEnsured) {
+          try { ensureCodexHooksConfig(); codexHooksEnsured = true; } catch {}
+        }
+        worker.ready = false;
         worker.session = uid();
         worker.seenTurns = new Set();
         worker.injectedDecisionKeys = new Set();
@@ -415,6 +600,7 @@ export function createWorkerManager(options = {}) {
           pollMs: options.pollMs ?? 400,
           fallbackReadyMs: options.fallbackReadyMs ?? 12000,
         });
+        worker.ready = true;
       }
 
       // 按项目、任务类型与需求内容定向筛选少量高相关决定（热窗口内跳过已注入过的同版本条目；无相关项则不附带）
@@ -448,8 +634,22 @@ export function createWorkerManager(options = {}) {
       }
       worker.decisionsRev = decisions.rev;
       worker.lastSent = payload;
+      const humanPacing = options.humanPacing ?? (options.pollMs === undefined);
+      if (humanPacing && needFreshWindow) {
+        await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 400)));
+        if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+      }
       worker.preScreen = await tmux.capturePane(worker.target, 80);
       if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+      if (isTrustPrompt(worker.preScreen) && !isIdleScreen(worker.preScreen, task.client)) {
+        await tmux.waitUntilReady(worker.target, task.client, {
+          timeoutMs: options.startupTimeoutMs ?? 60000,
+          pollMs: options.pollMs ?? 400,
+          fallbackReadyMs: options.fallbackReadyMs ?? 12000,
+        });
+        if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+        worker.preScreen = await tmux.capturePane(worker.target, 80);
+      }
       if (isFeedbackPrompt(worker.preScreen)) {
         const dismissDeadline = Date.now() + (options.feedbackDismissTimeoutMs ?? 5000);
         const dismissState = worker.feedbackState || (worker.feedbackState = { attempts: 0, lastSentAt: 0 });
@@ -470,7 +670,8 @@ export function createWorkerManager(options = {}) {
       // Set the boundary before sendText: a quick hook may arrive before sendText resolves.
       worker.submittedAt = Date.now();
       worker.firstSubmittedAt ||= worker.submittedAt;
-      await tmux.sendText(worker.target, payload, { submit: true });
+      const sendOpts = buildSendOpts(task.client, payload, humanPacing);
+      await tmux.sendText(worker.target, payload, sendOpts);
       if (worker.taskId !== task.id) return;
       worker.dispatchedAt = Date.now();
       ensureWatcher();
@@ -705,8 +906,14 @@ export function createWorkerManager(options = {}) {
         lastSent: entry.lastSent || runningTask?.request || '',
         taskId: busy ? runningTask.id : null,
         busy,
+        ready: true,
+        cwd: runningTask?.cwd || findProject(entry.project)?.cwd || '',
+        windowName: expectedName,
         dispatchedAt: busy ? (Number(entry.dispatchedAt) || runningTask.startedAt || Date.now()) : 0,
         sawBusy: busy ? Boolean(entry.sawBusy) : false,
+        submitConfirmed: busy,
+        submitRetries: 0,
+        lastSubmitRetryAt: 0,
         idleSince: 0,
         idleScreen: '',
         preScreen: '',

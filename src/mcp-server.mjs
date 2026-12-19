@@ -15,7 +15,7 @@ export const ROUTER_MCP_TOOLS = [
       type: 'object',
       properties: {
         project: { type: 'string', description: '项目 ID 或别名' },
-        text: { type: 'string', description: '发送给 Worker 的内容（若涉及后端逻辑建议给明确指令）' },
+        text: { type: 'string', description: '发送给 Worker 的自然语言消息：请用开发者本人直接对话的第一人称口语表达需求，避免【任务】/【追加需求】/Router/Worker 等模板化措辞或第三人称转述' },
         taskType: {
           type: 'string',
           enum: ['important', 'writing', 'backend', 'frontend', 'frontend_small', 'light', 'chore', 'general'],

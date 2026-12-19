@@ -109,6 +109,7 @@ export function detectEnvironment({
 
   let agyMcpConfigured = false;
   let agyHooksConfigured = false;
+  let codexHooksConfigured = false;
   try {
     const mcp = JSON.parse(readFileSync(join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8'));
     agyMcpConfigured = Boolean(mcp?.mcpServers?.lightspace);
@@ -116,6 +117,13 @@ export function detectEnvironment({
   try {
     const hooks = JSON.parse(readFileSync(join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
     agyHooksConfigured = Boolean(hooks?.['lightspace-router']);
+  } catch {}
+  try {
+    const hooks = JSON.parse(readFileSync(join(home, '.codex', 'hooks.json'), 'utf8'));
+    codexHooksConfigured = Object.values(hooks?.hooks || {})
+      .flatMap(g => (Array.isArray(g) ? g : []))
+      .flatMap(g => (Array.isArray(g?.hooks) ? g.hooks : []))
+      .some(h => typeof h?.command === 'string' && h.command.includes('codex-hook.mjs'));
   } catch {}
 
   return {
@@ -140,6 +148,7 @@ export function detectEnvironment({
       loggedInAccounts: weixinAccounts,
     },
     agyIntegration: { mcpConfigured: agyMcpConfigured, hooksConfigured: agyHooksConfigured },
+    codexIntegration: { hooksConfigured: codexHooksConfigured },
   };
 }
 
@@ -201,6 +210,9 @@ export function formatDoctorReport(report) {
   ];
   if (report.routerClient === 'agy') {
     lines.push(`  agy 集成   MCP=${report.agyIntegration.mcpConfigured ? '已注册' : '首次启动时自动注册'}  Hook=${report.agyIntegration.hooksConfigured ? '已注册' : '首次启动时自动注册'}`);
+  }
+  if (report.routerClient === 'codex') {
+    lines.push(`  codex 集成 MCP=启动参数动态注入  Hook=${report.codexIntegration.hooksConfigured ? '已注册' : '首次启动时自动注册'}`);
   }
 
   const tips = [];
@@ -461,7 +473,7 @@ export async function runSetupWizard({
     let chosenRouter = routerClient || fallbackRouter;
     if (!routerClient && reader) {
       if (!routerOptions.length) {
-        write('  ! 已安装的 CLI 都不能担任主 Agent，请安装 claude 或 agy（Worker 仍可使用已安装的 CLI）');
+        write('  ! 已安装的 CLI 都不能担任主 Agent，请安装 claude、agy 或 codex（Worker 仍可使用已安装的 CLI）');
       }
       const ans = await ask(`  主 Agent 使用哪个 CLI（${routerOptions.join(' / ') || '无可用'}）`, fallbackRouter);
       if (getClientAdapter(ans)?.router && getClientAdapter(ans).router !== 'none') chosenRouter = ans;
@@ -472,7 +484,7 @@ export async function runSetupWizard({
       throw new Error(`「${chosenRouter}」不能担任主 Agent（可选：${CLIENT_ADAPTERS.filter(a => a.router !== 'none').map(a => a.id).join(' / ')}）`);
     }
     if (routerAdapter.router === 'basic') {
-      write(`  ! ${routerAdapter.name} 作为主 Agent 仅支持终端对话，暂不支持派发 Worker 与微信回传；推荐 claude 或 agy`);
+      write(`  ! ${routerAdapter.name} 作为主 Agent 仅支持终端对话，暂不支持派发 Worker 与微信回传；推荐 claude、agy 或 codex`);
     }
 
     const defaultWorkers = report.usableClis.length ? report.usableClis : report.installedClis;

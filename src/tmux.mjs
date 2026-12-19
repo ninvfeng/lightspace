@@ -56,14 +56,77 @@ export function parseAgyStatusBar(screen) {
 }
 
 export function hasPromptBox(screen) {
-  const nonEmpty = String(screen || '').split('\n').map(l => l.trim()).filter(Boolean);
+  const nonEmpty = String(screen || '').split('\n').map(l => l.replace(ANSI_ESCAPE_RE, '').trim()).filter(Boolean);
   const tail = nonEmpty.slice(-10);
   for (let i = 1; i < tail.length - 1; i++) {
-    if (/^[─-]{10,}$/.test(tail[i - 1]) && /^[>❯](\s|$)/.test(tail[i]) && /^[─-]{10,}$/.test(tail[i + 1])) {
+    if (/^[─-]{10,}$/.test(tail[i - 1]) && /^[>❯›](\s|$)/.test(tail[i]) && /^[─-]{10,}$/.test(tail[i + 1])) {
       return true;
     }
   }
   return false;
+}
+
+const PROMPT_BOX_RULE_RE = /^(?:[╭╰][─-]{10,}[╮╯]|[─-]{10,})$/;
+
+export function getPromptBoxInfo(screen) {
+  const lines = String(screen || '')
+    .split('\n')
+    .map(l => l.replace(ANSI_ESCAPE_RE, '').trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+  const searchStart = Math.max(0, lines.length - 30);
+  const tail = lines.slice(searchStart);
+  const bottom = tail.findLastIndex(line => PROMPT_BOX_RULE_RE.test(line));
+  if (bottom < 1) return null;
+  const top = tail.slice(0, bottom).findLastIndex(line => PROMPT_BOX_RULE_RE.test(line));
+  if (top < 0 || bottom - top > 24) return null;
+  const body = tail.slice(top + 1, bottom).filter(Boolean);
+  const absTop = searchStart + top;
+  const absBottom = searchStart + bottom;
+  return {
+    body,
+    aboveLines: lines.slice(0, absTop),
+    footerLines: lines.slice(absBottom + 1),
+  };
+}
+
+export function hasUnsubmittedDraft(screen, client = 'agy', sentText = '') {
+  if (!screen || isBusyScreen(screen)) return false;
+  const box = getPromptBoxInfo(screen);
+  if (!box || !box.body.length) return false;
+  const { body } = box;
+  if (client === 'pi') {
+    if (body.length === 0) return false;
+  } else if (client === 'codex') {
+    if (body.length === 1 && (/^[>❯›]\s*$/.test(body[0]) || /^›\s+Ask Codex to do anything$/i.test(body[0]))) {
+      return false;
+    }
+    if (!/^[>❯›](?:\s|$)/.test(body[0])) return false;
+  } else {
+    if (body.length === 1 && /^[>❯›]\s*(?:↵\s*send)?$/.test(body[0])) return false;
+    if (!/^[>❯›](?:\s|$)/.test(body[0])) return false;
+  }
+  const normalizedBody = body.map((line, idx) => (idx === 0 ? line.replace(/^[>❯›]\s*/, '') : line)).join('\n').trim();
+  if (!normalizedBody) return false;
+  if (!sentText) return true;
+  if (/\[Pasted\s+Content\b|\[pasted\s+#?\d+/i.test(normalizedBody)) return true;
+  const firstLine = String(sentText).trim().split('\n').map(l => l.trim()).find(Boolean) || '';
+  const anchor = firstLine.slice(0, Math.min(firstLine.length, 16));
+  return anchor.length >= 2 && normalizedBody.includes(anchor);
+}
+
+export function hasCodexSessionChrome(screen) {
+  const visible = visibleScreen(screen, 25).replace(ANSI_ESCAPE_RE, '');
+  if (/^\s*permissions:\s+\S/im.test(visible)) return true;
+  if (/←\s*for agents\b/i.test(visible)) return true;
+  const tail = visible.split('\n').map(l => l.trim()).filter(Boolean).slice(-6);
+  return tail.some(line =>
+    /·/.test(line) &&
+    !/^\s*\?\s*for shortcuts\s*$/i.test(line) &&
+    (/\b(?:gpt|o[134]|codex|claude|gemini|astra|sol|default|low|medium|high|xhigh)\b/i.test(line) ||
+      /\b\d+%\s*(?:left|context)\b/i.test(line) ||
+      /·\s*(?:\/|~|[A-Za-z]:\\)/.test(line)),
+  );
 }
 
 export function hasPiPromptBox(screen) {
@@ -105,6 +168,8 @@ export function isBusyScreen(screen) {
     tail.includes('esc to interrupt') ||
     tail.includes('ctrl+c to cancel') ||
     tail.includes('ctrl+c to interrupt') ||
+    tail.includes('Queued follow-up inputs') ||
+    tail.includes('edit last queued message') ||
     BRAILLE_SPINNER_RE.test(tail) ||
     DINGBAT_SPINNER_ELLIPSIS_RE.test(tail) ||
     MIDDLE_DOT_SPINNER_ELLIPSIS_RE.test(tail) ||
@@ -121,7 +186,8 @@ export function isIdleScreen(screen, client = 'agy') {
   if (client === 'pi') return hasPiPromptBox(screen) || hasPromptBox(screen);
   if (client === 'codebuddy') return status.includes('? for shortcuts') || hasPromptBox(screen) || /[❯>]\s*$/.test(status);
   if (client === 'claude') return status.includes('? for shortcuts') || hasPromptBox(screen) || /[❯>]\s*$/.test(status);
-  return /[❯>$]\s*$/.test(status) || status.includes('? for shortcuts') || hasPromptBox(screen);
+  if (client === 'codex') return status.includes('? for shortcuts') || hasPromptBox(screen) || /[›❯>]\s*$/.test(status);
+  return /[›❯>$]\s*$/.test(status) || status.includes('? for shortcuts') || hasPromptBox(screen);
 }
 
 const FEEDBACK_QUESTION_RE = /^(?:[│┃]\s*)?(?:How's the CLI experience so far\?|How is Claude doing this session\?)/i;
@@ -185,16 +251,24 @@ export async function dismissFeedbackPrompt(tmux, target, screen, state = {}, op
   return true;
 }
 
-const TRUST_YES_LINE_RE = /^(?:[❯>]\s*)?(?:\d+\.\s*)?Yes,\s*(?:I trust this folder|proceed)\b/i;
-const TRUST_NO_LINE_RE = /^(?:[❯>]\s*)?(?:\d+\.\s*)?No,\s*exit\b/i;
-const TRUST_CURSOR_RE = /^[❯>]\s*/;
+const TRUST_YES_LINE_RE = /^(?:[❯>›]\s*)?(?:\d+\.\s*)?(?:Yes,\s*(?:I trust this folder|proceed|continue)|Trust and continue)\b/i;
+const TRUST_NO_LINE_RE = /^(?:[❯>›]\s*)?(?:\d+\.\s*)?(?:No,\s*(?:exit|quit)|Back to Agent Command Center)\b/i;
+const TRUST_CURSOR_RE = /^[❯>›]\s*/;
 
 export function isTrustPrompt(screen) {
   const visible = visibleScreen(screen, 40).replace(ANSI_ESCAPE_RE, '');
-  if (/Do you trust (?:the files in this folder|the contents of this project)\?/i.test(visible)) {
+  if (/Do you trust (?:the files in this folder|the contents of this (?:project|directory))\?/i.test(visible)) {
     return true;
   }
   if (/Quick safety check:|Is this a project you created or one you trust\?/i.test(visible)) {
+    return true;
+  }
+  if (/Trust this folder\?/i.test(visible) &&
+    /(?:Trust and continue|Folder access|Your trust decision will be saved|Back to Agent Command Center|enter continue)/i.test(visible)) {
+    return true;
+  }
+  if (/\bTrust and continue\b/i.test(visible) &&
+    /(?:Folder access|Back to Agent Command Center|enter continue)/i.test(visible)) {
     return true;
   }
   return /Yes,\s*I trust this folder/i.test(visible) &&
@@ -224,7 +298,7 @@ export function resolveTrustPromptKeys(screen) {
     if (yesIdx >= 0 && yesIdx < noIdx) return ['Up', 'Enter'];
     return null;
   }
-  if (yesIdx === -1 && noIdx === -1 && /Do you trust (?:the files in this folder|the contents of this project)\?/i.test(lines.join('\n'))) {
+  if (yesIdx === -1 && noIdx === -1 && /Do you trust (?:the files in this folder|the contents of this (?:project|directory))\?/i.test(lines.join('\n'))) {
     return ['Enter'];
   }
   return null;
@@ -232,11 +306,18 @@ export function resolveTrustPromptKeys(screen) {
 
 export function isReadyScreen(screen, client = 'agy') {
   if (!screen || isTrustPrompt(screen) || isFeedbackPrompt(screen) || !isIdleScreen(screen, client)) return false;
-  const visible = visibleScreen(screen, 25);
+  const visible = visibleScreen(screen, 25).replace(ANSI_ESCAPE_RE, '');
   if (client === 'agy') {
     if (hasPromptBox(screen)) return true;
     const right = statusLine(screen).replace('? for shortcuts', '').trim();
     return /Antigravity/.test(visible) && (right.length > 0 || /Gemini|Claude|GPT/i.test(visible));
+  }
+  if (client === 'codex') {
+    if (visible.includes('Select login method:')) return false;
+    // Codex v0.179+ briefly paints a pre-init skeleton prompt box + bare "? for shortcuts"
+    // before checking folder trust and finishing thread/start. Require session chrome
+    // (permissions / model footer / "← for agents") so we never dispatch before init settles.
+    return hasPromptBox(screen) && hasCodexSessionChrome(screen);
   }
   return !visible.includes('Select login method:');
 }
@@ -357,21 +438,30 @@ export function createTmux(options = {}) {
     await run('send-keys', '-t', target, key);
   }
 
-  async function sendText(target, text, { submit = true } = {}) {
-    const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      // Chunk long lines so tmux send-keys never hits argv/pty buffer limits
-      for (let off = 0; off < line.length; off += 400) {
-        const chunk = line.slice(off, off + 400);
-        if (chunk) await run('send-keys', '-t', target, '-l', '--', chunk);
-      }
-      if (i < lines.length - 1) {
-        await run('send-keys', '-t', target, 'C-j');
+  async function sendText(target, text, { submit = true, bracketedPaste = false, submitDelayMs, jitterMs = 0 } = {}) {
+    const normalized = String(text ?? '').replace(/\r\n/g, '\n');
+    if (bracketedPaste && normalized) {
+      const bufName = `ls-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      await run('set-buffer', '-b', bufName, '--', normalized);
+      await run('paste-buffer', '-p', '-d', '-b', bufName, '-t', target);
+    } else {
+      const lines = normalized.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        // Chunk long lines so tmux send-keys never hits argv/pty buffer limits
+        for (let off = 0; off < line.length; off += 400) {
+          const chunk = line.slice(off, off + 400);
+          if (chunk) await run('send-keys', '-t', target, '-l', '--', chunk);
+        }
+        if (i < lines.length - 1) {
+          await run('send-keys', '-t', target, 'C-j');
+        }
       }
     }
     if (submit) {
-      await sleep(40);
+      const baseDelay = submitDelayMs ?? (bracketedPaste ? 200 : 40);
+      const jitter = jitterMs > 0 ? Math.floor(Math.random() * jitterMs) : 0;
+      await sleep(baseDelay + jitter);
       await run('send-keys', '-t', target, 'Enter');
     }
   }
@@ -389,13 +479,13 @@ export function createTmux(options = {}) {
     let lastTrustSentAt = 0;
     let trustAttempts = 0;
     const feedbackState = { attempts: 0, lastSentAt: 0 };
-    let agyIdleSince = 0;
+    let fallbackIdleSince = 0;
     while (Date.now() < deadline) {
       const screen = await capturePane(target, 120);
       if (screen) {
-        const visible = visibleScreen(screen, 25);
+        const visible = visibleScreen(screen, 25).replace(ANSI_ESCAPE_RE, '');
         if (isTrustPrompt(screen) && !isIdleScreen(screen, client)) {
-          agyIdleSince = 0;
+          fallbackIdleSince = 0;
           const now = Date.now();
           if (trustAttempts < maxTrustAttempts && (!lastTrustSentAt || now - lastTrustSentAt >= trustRetryMs)) {
             const keys = resolveTrustPromptKeys(screen);
@@ -412,7 +502,7 @@ export function createTmux(options = {}) {
           continue;
         }
         if (isFeedbackPrompt(screen)) {
-          agyIdleSince = 0;
+          fallbackIdleSince = 0;
           await dismissFeedbackPrompt({ sendKey }, target, screen, feedbackState, {
             retryMs: feedbackRetryMs,
             maxAttempts: maxFeedbackAttempts,
@@ -425,11 +515,14 @@ export function createTmux(options = {}) {
           feedbackState.lastSentAt = 0;
         }
         if (isReadyScreen(screen, client)) return { ready: true, screen };
-        if (client === 'agy' && isIdleScreen(screen, client) && /Antigravity/.test(visible)) {
-          if (!agyIdleSince) agyIdleSince = Date.now();
-          else if (Date.now() - agyIdleSince >= fallbackReadyMs) return { ready: true, screen };
+        const canFallbackIdle =
+          (client === 'agy' && isIdleScreen(screen, client) && /Antigravity/.test(visible)) ||
+          (client === 'codex' && isIdleScreen(screen, client) && !isTrustPrompt(screen) && !visible.includes('Select login method:'));
+        if (canFallbackIdle) {
+          if (!fallbackIdleSince) fallbackIdleSince = Date.now();
+          else if (Date.now() - fallbackIdleSince >= fallbackReadyMs) return { ready: true, screen };
         } else {
-          agyIdleSince = 0;
+          fallbackIdleSince = 0;
         }
       }
       if (await paneDead(target)) throw new Error(`${client} tmux 窗口已意外退出`);

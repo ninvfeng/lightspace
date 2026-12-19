@@ -215,6 +215,7 @@ export function loadConfig(env = process.env) {
     models: {
       agy: ['default'],
       claude: ['claude-sonnet', 'claude-opus'],
+      codex: ['default'],
       codebuddy: ['default'],
       pi: ['default'],
     },
@@ -290,12 +291,19 @@ export const CLAUDE_UNSET_ENV_KEYS = [
   ...CLAUDE_PARENT_SESSION_ENV_KEYS,
 ];
 
+export const CODEX_PARENT_SESSION_ENV_KEYS = [
+  'CODEX_THREAD_ID',
+];
+
 export function cleanEnv(extra = {}) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith('LIGHTSPACE_') || key.startsWith('PI_HUB_')) delete env[key];
   }
   for (const key of CLAUDE_PARENT_SESSION_ENV_KEYS) {
+    delete env[key];
+  }
+  for (const key of CODEX_PARENT_SESSION_ENV_KEYS) {
     delete env[key];
   }
   if (!env.TERM || env.TERM === 'dumb') env.TERM = 'xterm-256color';
@@ -346,5 +354,57 @@ export function ensureAgyHooksConfig(configPath = join(homedir(), '.gemini', 'co
   if (JSON.stringify(config['lightspace-router']) === JSON.stringify(entry)) return configPath;
   config['lightspace-router'] = entry;
   writeFileSync(configPath, JSON.stringify(config, null, 2));
+  return configPath;
+}
+
+export function ensureCodexHooksConfig(configPath = join(homedir(), '.codex', 'hooks.json')) {
+  mkdirSync(dirname(configPath), { recursive: true });
+  let config = {};
+  try { config = JSON.parse(readFileSync(configPath, 'utf8')); } catch {}
+  if (!config || typeof config !== 'object' || Array.isArray(config)) config = {};
+  const hooks = (config.hooks && typeof config.hooks === 'object' && !Array.isArray(config.hooks)) ? config.hooks : {};
+  const hookScript = join(ROOT, 'src', 'codex-hook.mjs');
+  const cmd = `'${process.execPath}' '${hookScript}'`;
+  const isLightSpaceHook = h => typeof h?.command === 'string' && h.command.includes('codex-hook.mjs');
+  const events = [
+    ['SessionStart', 15],
+    ['UserPromptSubmit', 10],
+    ['Stop', 15],
+  ];
+  let changed = false;
+  for (const [event, timeout] of events) {
+    const desired = { type: 'command', command: cmd, timeout };
+    const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
+    if (!Array.isArray(hooks[event])) {
+      hooks[event] = groups;
+      changed = true;
+    }
+    let found = false;
+    for (const group of groups) {
+      if (!Array.isArray(group?.hooks)) continue;
+      for (let i = 0; i < group.hooks.length; i++) {
+        if (isLightSpaceHook(group.hooks[i])) {
+          if (!found) {
+            found = true;
+            if (JSON.stringify(group.hooks[i]) !== JSON.stringify(desired)) {
+              group.hooks[i] = desired;
+              changed = true;
+            }
+          } else {
+            group.hooks.splice(i, 1);
+            i--;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!found) {
+      groups.push({ hooks: [desired] });
+      changed = true;
+    }
+  }
+  if (!changed && config.hooks === hooks) return configPath;
+  config.hooks = hooks;
+  writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
   return configPath;
 }

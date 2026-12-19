@@ -24,7 +24,7 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
   "proxy": "",                            // 可选：给所有 CLI 注入 HTTP(S)_PROXY
   "noProxy": "localhost,127.0.0.1,::1",
   "router": {
-    "client": "claude",                   // 主 Agent：claude / agy（完整）、pi（基础）
+    "client": "claude",                   // 主 Agent：claude / agy / codex（完整）、pi（基础）
     "model": null,                        // null = CLI 默认模型
     "extraArgs": [],                      // 追加给主 Agent CLI 的启动参数
     "autoCompactEnabled": true,
@@ -45,7 +45,7 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
 
 > 项目也可以直接让主 Agent 注册：「把 ~/code/app 注册为项目 app」。运行期注册的项目保存在 `state/projects.json`，优先级高于配置文件中的 `projects`。
 
-环境变量覆盖：`LIGHTSPACE_CLAUDE_BIN` / `LIGHTSPACE_AGY_BIN` / `LIGHTSPACE_CODEBUDDY_BIN` / `LIGHTSPACE_PI_BIN`（CLI 可执行文件路径）、`LIGHTSPACE_INSTANCES_FILE`（注册表路径）、`LIGHTSPACE_USER_HOME`（默认 `~/.lightspace`）、`LIGHTSPACE_WEIXIN_BRIDGE`（外部微信桥接目录）。
+环境变量覆盖：`LIGHTSPACE_CLAUDE_BIN` / `LIGHTSPACE_AGY_BIN` / `LIGHTSPACE_CODEX_BIN` / `LIGHTSPACE_CODEBUDDY_BIN` / `LIGHTSPACE_PI_BIN`（CLI 可执行文件路径）、`LIGHTSPACE_INSTANCES_FILE`（注册表路径）、`LIGHTSPACE_USER_HOME`（默认 `~/.lightspace`）、`LIGHTSPACE_WEIXIN_BRIDGE`（外部微信桥接目录）。
 
 ---
 

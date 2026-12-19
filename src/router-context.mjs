@@ -7,7 +7,7 @@ export const DEFAULT_AUTO_COMPACT = Object.freeze({
   autoCompactTimeoutMs: 120_000,
 });
 
-const COMMAND_CLIENTS = new Set(['agy', 'claude', 'pi']);
+const COMMAND_CLIENTS = new Set(['agy', 'claude', 'codex', 'pi']);
 const number = n => Number.isSafeInteger(n) && n >= 0;
 
 export function autoCompactPolicy(config = {}, client) {
@@ -73,7 +73,9 @@ export function compactPromptIdle(screen, client) {
   const top = tail.slice(0, bottom).findLastIndex(line => rule.test(line));
   if (top < 0 || bottom - top > 7) return false;
   const body = tail.slice(top + 1, bottom).filter(Boolean);
-  return client === 'pi' ? body.length === 0 : body.length === 1 && /^[>❯]$/.test(body[0]);
+  if (client === 'pi') return body.length === 0;
+  if (client === 'codex') return body.length === 1 && (/^[>❯›]$/.test(body[0]) || /^›\s+Ask Codex to do anything$/i.test(body[0]));
+  return body.length === 1 && /^[>❯]$/.test(body[0]);
 }
 
 // Use only fixed CLI notices; never store arbitrary screen text in runtime state.

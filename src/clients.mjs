@@ -11,7 +11,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_UNSET_ENV_KEYS, findBin, ROOT } from './runtime.mjs';
+import { CLAUDE_UNSET_ENV_KEYS, CODEX_PARENT_SESSION_ENV_KEYS, findBin, ROOT } from './runtime.mjs';
 
 /** Quote a list of argv items for a POSIX shell command string (used in hook commands). */
 export function shellJoin(args) {
@@ -156,6 +156,50 @@ const agy = {
   },
 };
 
+const codex = {
+  id: 'codex',
+  name: 'OpenAI Codex CLI',
+  vendor: 'OpenAI',
+  router: 'full',
+  worker: true,
+  hint: '原生 Hook + MCP，适合复杂代码实现、重构与深度排查',
+  binEnv: 'LIGHTSPACE_CODEX_BIN',
+  binCandidates: home => [join(home, '.codex', 'bin', 'codex')],
+  install: ['npm install -g @openai/codex'],
+  login: ['运行 `codex login` 按提示登录 ChatGPT/OpenAI 账号', '或设置环境变量 OPENAI_API_KEY'],
+  docs: 'https://developers.openai.com/codex/cli',
+  detectAuth({ home, env }) {
+    if (env.OPENAI_API_KEY) return 'ok';
+    if (fileHasContent(join(home, '.codex', 'auth.json'))) return 'ok';
+    return process.platform === 'darwin' ? 'unknown' : 'missing';
+  },
+  routerLaunch({ model, extraArgs, socketPath, stateDir, env }) {
+    for (const key of CODEX_PARENT_SESSION_ENV_KEYS) delete env[key];
+    const bin = resolveClientBin('codex');
+    const mcpConfig = `mcp_servers.lightspace={command=${JSON.stringify(process.execPath)},args=[${JSON.stringify(join(ROOT, 'src', 'mcp-server.mjs'))}],env={LIGHTSPACE_ROLE="router",LIGHTSPACE_SOCKET=${JSON.stringify(socketPath)},LIGHTSPACE_STATE=${JSON.stringify(stateDir)}}}`;
+    const args = [
+      ...(model ? ['--model', stripPrefix(model, 'codex')] : []),
+      '--dangerously-bypass-approvals-and-sandbox',
+      '--enable', 'hooks',
+      '--dangerously-bypass-hook-trust',
+      '-c', mcpConfig,
+      ...extraArgs,
+    ];
+    return { cmd: ['env', ...CODEX_PARENT_SESSION_ENV_KEYS.flatMap(k => ['-u', k]), bin, ...args] };
+  },
+  workerLaunch({ model, env }) {
+    for (const key of CODEX_PARENT_SESSION_ENV_KEYS) delete env[key];
+    const bin = resolveClientBin('codex');
+    const args = [
+      ...(model ? ['--model', stripPrefix(model, 'codex')] : []),
+      '--dangerously-bypass-approvals-and-sandbox',
+      '--enable', 'hooks',
+      '--dangerously-bypass-hook-trust',
+    ];
+    return { cmd: ['env', ...CODEX_PARENT_SESSION_ENV_KEYS.flatMap(k => ['-u', k]), bin, ...args] };
+  },
+};
+
 const codebuddy = {
   id: 'codebuddy',
   name: 'CodeBuddy Code',
@@ -212,7 +256,7 @@ const pi = {
 };
 
 // Display order (also the Router recommendation tie-break: first installed & logged-in full Router wins).
-export const CLIENT_ADAPTERS = [agy, claude, codebuddy, pi];
+export const CLIENT_ADAPTERS = [agy, claude, codex, codebuddy, pi];
 const BY_ID = new Map(CLIENT_ADAPTERS.map(a => [a.id, a]));
 
 export const CLIENT_IDS = CLIENT_ADAPTERS.map(a => a.id);

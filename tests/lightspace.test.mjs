@@ -1196,7 +1196,7 @@ test('service launches panel + router windows by default, selects panel, and ser
   assert.equal(typeof st.service.startedAt, 'number');
 
   const caps = await rpcCall('capabilities', {}, { socketPath: sock });
-  assert.equal(caps.clients.length, 4);
+  assert.equal(caps.clients.length, 5);
   const agyCli = caps.clients.find(c => c.id === 'agy');
   const cbCli = caps.clients.find(c => c.id === 'codebuddy');
   assert.equal(agyCli.installed, true);
@@ -2981,6 +2981,7 @@ test('default config/models.json provides clean open-source profiles and fails o
   assert.deepEqual(defaultPolicy.profiles.map(p => p.id), [
     'agy/default',
     'claude/default',
+    'codex/default',
     'codebuddy/default',
     'pi/default',
   ]);
@@ -3039,14 +3040,15 @@ test('decisions inject into Router/Worker, worker asks tagged, events + correcti
     assert.match(sys, /提问/);
     assert.match(sys, /D001·定·demo/);
 
-    // fresh worker gets decisions prefix (global + own project)
+    // fresh worker gets natural decisions reminder (global + own project) without robotic tags
     const t1 = await rpcCall('worker_send', { project: 'demo', text: '微调弹窗按钮颜色' }, { socketPath: sock });
     await new Promise(r => setTimeout(r, 80));
     const win = [...fakeTmux.windows.values()].find(w => w.name === 'w-demo');
     const first = win.sentText.join('');
-    assert.match(first, /已拍板决定/);
-    assert.match(first, /不接入付费第三方服务/);
     assert.match(first, /微调弹窗按钮颜色/);
+    assert.match(first, /平时约定好的习惯/);
+    assert.match(first, /不接入付费第三方服务/);
+    assert.doesNotMatch(first, /【已拍板决定】|\[D00\d/);
 
     // worker asks -> Router gets [Worker:demo 提问]
     await rpcCall('worker_turn_done', { project: 'demo', text: '改好了，是否需要顺便把旧样式删掉？' }, { socketPath: sock });
@@ -3061,7 +3063,7 @@ test('decisions inject into Router/Worker, worker asks tagged, events + correcti
     await new Promise(r => setTimeout(r, 80));
     assert.equal([...fakeTmux.windows.values()].filter(w => w.name === 'w-demo').length, 1);
     assert.match(win.sentText.join(''), /按钮边框/);
-    assert.doesNotMatch(win.sentText.join(''), /已拍板决定/);
+    assert.doesNotMatch(win.sentText.join(''), /平时约定好的习惯|已拍板决定/);
     await rpcCall('worker_turn_done', { project: 'demo', text: '已调整。' }, { socketPath: sock });
 
     // explicit model override right after an auto pick -> correction event

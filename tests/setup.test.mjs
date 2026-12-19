@@ -75,7 +75,7 @@ test('setup: buildSetupConfig enables only selected subscriptions and disables t
   assert.equal(config.weixin.bridgeSrc, '');
   assert.deepEqual(config.plugins, { enabled: [], dir: [] });
   assert.equal(config.projects.length, 1);
-  assert.deepEqual(modelsPolicy.disabledClients.sort(), ['agy', 'codebuddy']);
+  assert.deepEqual(modelsPolicy.disabledClients.sort(), ['agy', 'codebuddy', 'codex']);
   assert.equal(modelsPolicy.profiles.find(p => p.client === 'claude')?.enabled, true);
   assert.equal(modelsPolicy.profiles.find(p => p.client === 'agy')?.enabled, false);
 });
@@ -108,6 +108,7 @@ test('setup: doctor prints concrete install commands when no CLI is usable', () 
   assert.deepEqual(blockingIssues(report), ['未检测到任何 AI Agent CLI（至少需要一个）']);
   const text = formatDoctorReport(report);
   assert.match(text, /npm install -g @anthropic-ai\/claude-code/);
+  assert.match(text, /npm install -g @openai\/codex/);
   assert.match(text, /npm install -g @tencent-ai\/codebuddy-code/);
   assert.match(text, /npm install -g @earendil-works\/pi-coding-agent/);
 });
@@ -135,7 +136,7 @@ test('setup: wizard (piped) picks Router/Workers, registers project, binds Weixi
   assert.equal(res.instance, 'piped');
   assert.equal(res.config.router.client, 'claude');
   assert.deepEqual(res.config.workerDefaults, { client: 'auto', model: null });
-  assert.deepEqual(res.modelsPolicy.disabledClients.sort(), ['agy', 'codebuddy']);
+  assert.deepEqual(res.modelsPolicy.disabledClients.sort(), ['agy', 'codebuddy', 'codex']);
   assert.deepEqual(res.config.projects, [{ id: 'my-app', cwd: ws, description: 'my-app 项目', aliases: [] }]);
   assert.equal(res.weixinBound, true);
   assert.equal(res.start, false);
@@ -198,7 +199,7 @@ test('setup: wizard --yes uses recommended defaults, skips Weixin and refuses to
   assert.equal(res.config.router.client, 'agy');
   assert.equal(res.config.weixin.enabled, false);
   assert.equal(res.weixinBound, false);
-  assert.deepEqual(res.modelsPolicy.disabledClients.sort(), ['claude', 'pi']);
+  assert.deepEqual(res.modelsPolicy.disabledClients.sort(), ['claude', 'codex', 'pi']);
 
   await assert.rejects(runSetupWizard({
     yes: true,
@@ -266,7 +267,7 @@ test('setup: enableWeixinInConfig flips weixin.enabled once and isFirstRun honou
 });
 
 test('clients: adapter registry covers every client with onboarding guidance', () => {
-  assert.deepEqual(CLIENT_IDS, ['agy', 'claude', 'codebuddy', 'pi']);
+  assert.deepEqual(CLIENT_IDS, ['agy', 'claude', 'codex', 'codebuddy', 'pi']);
   for (const id of CLIENT_IDS) {
     const a = getClientAdapter(id);
     assert.ok(a.name && a.hint && a.install.length && a.login.length && a.docs, id);
@@ -293,6 +294,11 @@ test('clients: auth detection only looks at credential presence', () => {
   mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   writeFileSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), 'token-value');
   assert.equal(detectClientAuth('agy', { home, env: {} }), 'ok');
+  assert.equal(detectClientAuth('codex', { home, env: {} }), process.platform === 'darwin' ? 'unknown' : 'missing');
+  assert.equal(detectClientAuth('codex', { home, env: { OPENAI_API_KEY: 'sk-test' } }), 'ok');
+  mkdirSync(join(home, '.codex'), { recursive: true });
+  writeFileSync(join(home, '.codex', 'auth.json'), '{"tokens":{}}');
+  assert.equal(detectClientAuth('codex', { home, env: {} }), 'ok');
   assert.equal(detectClientAuth('pi', { home, env: {} }), 'unknown');
   assert.equal(detectClientAuth('nope', { home, env: {} }), 'unknown');
 });
@@ -322,4 +328,25 @@ test('clients: Claude Router launch is self-contained (pane-scoped MCP + Session
   const pi = getClientAdapter('pi').workerLaunch({ cwd: '/w', model: null, env: {} });
   assert.deepEqual(pi.cmd.slice(1, 3), ['--no-extensions', '-e']);
   assert.match(pi.cmd[3], /pi-worker-ext\.mjs$/);
+
+  const codexEnv = { CODEX_THREAD_ID: 'parent-thread' };
+  const codexRouter = getClientAdapter('codex').routerLaunch({
+    cfg: {}, model: 'codex/gpt-6.3-astra', extraArgs: ['--search'], socketPath: '/tmp/s.sock', stateDir: '/tmp/state', env: codexEnv,
+  });
+  assert.equal('CODEX_THREAD_ID' in codexEnv, false);
+  assert.equal(codexRouter.cmd[0], 'env');
+  assert.equal(codexRouter.cmd[codexRouter.cmd.indexOf('--model') + 1], 'gpt-6.3-astra');
+  assert.ok(codexRouter.cmd.includes('--dangerously-bypass-approvals-and-sandbox'));
+  assert.ok(codexRouter.cmd.includes('--dangerously-bypass-hook-trust'));
+  assert.ok(!codexRouter.cmd.includes('--no-alt-screen'));
+  const codexMcp = codexRouter.cmd[codexRouter.cmd.indexOf('-c') + 1];
+  assert.match(codexMcp, /^mcp_servers\.lightspace=\{/);
+  assert.match(codexMcp, /mcp-server\.mjs/);
+  assert.match(codexMcp, /LIGHTSPACE_ROLE="router"/);
+  assert.equal(codexRouter.cmd.at(-1), '--search');
+
+  const codexWorker = getClientAdapter('codex').workerLaunch({ cwd: '/w', model: 'gpt-6.3-astra', env: {} });
+  assert.equal(codexWorker.cmd[codexWorker.cmd.indexOf('--model') + 1], 'gpt-6.3-astra');
+  assert.ok(codexWorker.cmd.includes('--dangerously-bypass-approvals-and-sandbox'));
+  assert.ok(!codexWorker.cmd.includes('-c'));
 });

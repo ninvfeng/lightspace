@@ -28,7 +28,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 | `src/weixin-ilink.mjs` / `src/qrcode.mjs` | 内置零依赖 iLink 微信桥接（移植自 pi-weixin-bridge，MIT，见 `THIRD_PARTY_NOTICES.md`）与终端二维码编码器 |
 | `src/mcp-server.mjs` | stdio MCP 服务，严格按 `LIGHTSPACE_ROLE` 门控工具暴露 |
 | `src/router-hook.mjs` | `agy` 生命周期 Hook（`SessionStart` / `PreInvocation` / `Stop`），读取 `transcript_full.jsonl` 回传最终回复与单次请求 token 用量 |
-| `src/router-context.mjs` / `src/claude-router-hook.mjs` | Router 上下文读数、手动与自动压缩共用的状态机，以及 Claude Router 专用会话级 Hook |
+| `src/router-context.mjs` / `src/claude-router-hook.mjs` / `src/codex-hook.mjs` | Router 上下文读数、手动与自动压缩共用的状态机，以及 Claude / Codex 专用生命周期 Hook |
 | `src/worker-manager.mjs` | 多项目 Worker 调度、热窗口复用、串行/并行控制、原生回调与 tmux 屏幕轮询兜底 |
 | `src/pi-worker-ext.mjs` | Pi Worker 专用极简扩展，在 `turn_end` 时将最终回复通过 RPC 推回 Light Space |
 | `src/tmux.mjs` | tmux 窗口/会话管理、安全文本发送、TUI 就绪/空闲/忙碌/信任提示检测 |
@@ -52,7 +52,8 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
   - `pi` Worker：由 `pi-worker-ext.mjs` 的 `turn_end` 回调 `worker_turn_done`。
   - `claude` Worker：通过该窗口的 `--settings` 注册 `claude-worker-hook.mjs` 为 `Stop` Hook，不修改全局配置。
   - `claude` Router：窗口级 `--settings` 注册 `claude-router-hook.mjs`（SessionStart 注入 `buildRouterSessionContext()`、UserPromptSubmit 上报忙碌、Stop 读取 transcript 回传回复并带 session+行号去重、PostCompact），窗口级 `--mcp-config` 挂载 `mcp-server.mjs`（`LIGHTSPACE_ROLE=router`），均不写全局配置。Claude Stop Hook 读取 transcript 时带短暂重试（最终回复可能晚于 Stop 落盘）。
-  - agy / Pi / Claude 的原生回调可在任务结束后转发新回合，标记为 `[Worker:<项目> 后续 <任务ID>]`，不改动原任务；只接受当前 Worker 会话有身份、可去重的有效回复。
+  - `codex` Router / Worker：幂等 upsert `src/codex-hook.mjs` 到 `~/.codex/hooks.json`（保留 `herdr` 等已有条目，非 Light Space 会话立即空退出），通过 `--enable hooks --dangerously-bypass-hook-trust --dangerously-bypass-approvals-and-sandbox` 以原生 tmux TUI 启动；长/多行投递使用 tmux bracketed paste（`set-buffer` + `paste-buffer -p -d`）避免触发 Codex 粘贴突发检测吞掉回车；Router 模式通过 `-c mcp_servers.lightspace=...` 窗口级挂载 MCP（不写全局 `config.toml`），`SessionStart` 注入 Router 上下文，`UserPromptSubmit` 上报忙碌，`Stop` 回传回复与 token 用量；Worker 模式仅 `Stop` 回调 `worker_turn_done`（`source=codex-hook`）。
+  - agy / Pi / Claude / Codex 的原生回调可在任务结束后转发新回合，标记为 `[Worker:<项目> 后续 <任务ID>]`，不改动原任务；只接受当前 Worker 会话有身份、可去重的有效回复。
   - 其他客户端或 Hook 遗漏时：`worker-manager.mjs` 仅在任务运行时通过 tmux 屏幕状态轮询兜底，不通过空闲抓屏推送通知。
 - **指令拦截**：微信 `/help` 由 `service.mjs` 直接回菜单。`/new`（含 `[微信消息] /new` 及附带后续提示词）仍重启 Router 窗口，不将原文注入对话，同时清空队列中未提交的用户消息，保留 `worker`/`system` 通知；与仅压缩上下文的 `新对话` 不同。
 
