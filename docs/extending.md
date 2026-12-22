@@ -157,7 +157,7 @@ export default function createEchoPlugin(options = {}) {
 | `space_schedule` | 持久化定时任务（cron / 单次） |
 | `weixin_send_file` | 把本地图片 / 文件发到微信 |
 
-想让主 Agent 拥有更多能力（数据库、浏览器、内部系统……），直接用 CLI 原生方式给它加 MCP 或 Skill 即可——主 Agent 就是一个普通的 `claude` / `agy` 会话，Light Space 不做二次封装。Worker 同理：它们读取各自项目目录下的 `CLAUDE.md` / `AGENTS.md` 等原生配置。
+想让主 Agent 拥有更多能力（数据库、浏览器、内部系统……），直接用 CLI 原生方式给它加 MCP 或 Skill 即可——主 Agent 就是一个普通的 `claude` / `agy` 会话，Light Space 不做二次封装。Worker 同理：它们读取各自项目目录下的 `AGENTS.md` / `AGENTS.md` 等原生配置。
 
 ---
 
