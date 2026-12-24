@@ -9,6 +9,180 @@ import { createBuiltinWeixinModules } from './weixin-ilink.mjs';
 // When empty (default), Light Space uses its built-in zero-dependency iLink bridge.
 export const DEFAULT_WEIXIN_BRIDGE_SRC = process.env.LIGHTSPACE_WEIXIN_BRIDGE || '';
 
+const CODE_FENCE_RE = /^\s*(?:`{3,}|~{3,})[^`~\n]*$/;
+const TABLE_SEP_RE = /^\s*(?:\|(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?|\|\s*:?-{3,}:?\s*\||(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*)\s*$/;
+const MARKDOWN_LINK_RE = /!?\[([^\]\n]+)\]\(\s*<?((?:https?:\/\/|file:\/\/|mailto:)[^>\n]*?(?:\([^)\n]*\)[^>\n]*?)*)>?\s*\)/gi;
+
+function fileUrlToPathText(url) {
+  let path = url.replace(/^file:\/\//i, '');
+  try { path = decodeURIComponent(path); } catch {}
+  if (/^\/[A-Za-z]:\//.test(path)) path = path.slice(1);
+  return path;
+}
+
+function formatMarkdownTableRow(line) {
+  const trimmed = line.trim();
+  if (!/^\|.*\|$/.test(trimmed)) return line;
+  return trimmed
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map(cell => cell.replace(/\\\|/g, '|').trim())
+    .join(' | ');
+}
+
+function unwrapInlineCode(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let runEnd = i;
+    while (runEnd < line.length && line[runEnd] === '`') runEnd++;
+    const tickLen = runEnd - i;
+    const ticks = line.slice(i, runEnd);
+    // Find the next exact-length backtick run.
+    let search = runEnd;
+    let closeIdx = -1;
+    while (search < line.length) {
+      const idx = line.indexOf('`', search);
+      if (idx === -1) break;
+      let end = idx;
+      while (end < line.length && line[end] === '`') end++;
+      if (end - idx === tickLen) { closeIdx = idx; break; }
+      search = end;
+    }
+    if (closeIdx === -1) {
+      out += ticks;
+      i = runEnd;
+      continue;
+    }
+    let inner = line.slice(runEnd, closeIdx);
+    // Per CommonMark, strip one pair of surrounding spaces when non-empty.
+    if (inner.length >= 2 && inner.startsWith(' ') && inner.endsWith(' ') && /\S/.test(inner)) {
+      inner = inner.slice(1, -1);
+    }
+    out += inner;
+    i = closeIdx + tickLen;
+  }
+  return out;
+}
+
+function stripInlineMarkdown(line) {
+  let out = line;
+
+  // 1. Unwrap inline code backticks (matching exact run length so stray ` stays intact).
+  out = unwrapInlineCode(out);
+
+  // 2. Convert Markdown links / file links before protecting raw URLs.
+  out = out.replace(MARKDOWN_LINK_RE, (_m, rawLabel, rawTarget) => {
+    const label = rawLabel.trim();
+    const target = rawTarget.trim();
+    if (/^file:\/\//i.test(target)) return fileUrlToPathText(target);
+    if (label === target || label === target.replace(/^mailto:/i, '')) return target;
+    return `${label} ${target}`;
+  });
+
+  // 3. Protect raw URLs so emphasis markers never corrupt underscores/asterisks inside URLs.
+  const placeholders = [];
+  const tokenPrefix = (() => {
+    let prefix = '\u0000WXURL';
+    while (out.includes(prefix)) prefix += '_';
+    return prefix;
+  })();
+  const protect = value => {
+    const token = `${tokenPrefix}${placeholders.length}\u0000`;
+    placeholders.push(value);
+    return token;
+  };
+  out = out.replace(/(?:https?:\/\/|file:\/\/)[^\s<>，。；！？、“”‘’（）【】《》]+/gi, match => {
+    let url = match;
+    let trailing = '';
+    while (url.length) {
+      const last = url[url.length - 1];
+      if (last === ')' && (url.match(/\(/g) || []).length >= (url.match(/\)/g) || []).length) break;
+      if ('*.,;:!?)]'.includes(last)) {
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+        continue;
+      }
+      break;
+    }
+    if (!url || !/^(?:https?:\/\/|file:\/\/)./i.test(url)) return match;
+    return `${protect(url)}${trailing}`;
+  });
+
+  // 4. Strip bold/italic delimiters without touching snake_case, math, or globs.
+  out = out.replace(/(?<!\d)\*\*\*(?=\S)([^*\n]*?\S)\*\*\*(?!\d)/g, '$1');
+  out = out.replace(/(?<![\d*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\d*])/g, '$1');
+  out = out.replace(/(?<![A-Za-z0-9_])__(?=\S)([^_\n]*?\S)__(?![A-Za-z0-9_])(?!\.[A-Za-z0-9])/g, '$1');
+  out = out.replace(/(?<![\d*A-Za-z0-9_\/\\])\*(?=\S)(?!\.[A-Za-z0-9])([^*\n]*?\S)(?<!\\)\*(?![\d*A-Za-z0-9_\/\\])(?!\.[A-Za-z0-9])/g, '$1');
+  out = out.replace(/(?<![A-Za-z0-9_\/\\])_(?=\S)([^_\n]*?\S)_(?![A-Za-z0-9_\/\\])(?!\.[A-Za-z0-9])/g, '$1');
+
+  // 5. Restore protected URLs.
+  if (placeholders.length) {
+    out = out.replace(new RegExp(`${tokenPrefix}(\\d+)\\u0000`, 'g'), (_m, idx) => placeholders[Number(idx)] ?? '');
+  }
+  return out;
+}
+
+/**
+ * Lightweight fallback sanitizer for outgoing Weixin text: strips common Markdown
+ * syntax while preserving plain URLs, file paths, snake_case identifiers, math,
+ * globs, status footers, and normal paragraph breaks.
+ */
+export function stripMarkdownForWeixin(text) {
+  if (typeof text !== 'string') return '';
+  const normalized = text.replace(/\r\n?/g, '\n');
+  if (!normalized.trim()) return '';
+
+  const lines = normalized.split('\n');
+  const out = [];
+  let inFence = false;
+  let fenceEnd = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (CODE_FENCE_RE.test(rawLine)) {
+      if (inFence) {
+        inFence = false;
+        fenceEnd = -1;
+      } else {
+        let closeIdx = -1;
+        for (let j = i + 1; j < lines.length; j++) {
+          if (CODE_FENCE_RE.test(lines[j])) { closeIdx = j; break; }
+        }
+        if (closeIdx !== -1) {
+          inFence = true;
+          fenceEnd = closeIdx;
+        }
+      }
+      continue;
+    }
+
+    if (inFence && i < fenceEnd) {
+      out.push(rawLine);
+      continue;
+    }
+
+    if (TABLE_SEP_RE.test(rawLine)) continue;
+
+    let line = rawLine;
+    // Strip blockquote prefixes (`> `, `> > `, or bare `>`), keeping `>10`.
+    line = line.replace(/^\s{0,3}(?:>[ \t]+)+/, '');
+    if (/^\s{0,3}>$/.test(line)) line = '';
+    // Strip ATX heading markers (`# 标题`, `### 标题 ##`), keeping `#tag` / `#123`.
+    line = line.replace(/^\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/, '$1');
+    // Unwrap outer pipes on Markdown table rows while keeping normal `a | b` lines.
+    line = formatMarkdownTableRow(line);
+    line = stripInlineMarkdown(line);
+    out.push(line);
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function isExternalBridgeDir(srcDir) {
   return Boolean(srcDir && existsSync(join(srcDir, 'weixin-auth.ts')));
 }
@@ -696,8 +870,8 @@ export async function createWeixinAdapter(options = {}) {
   }
 
   async function sendText(text, { conversationId, stepIndex, replyTarget } = {}) {
-    const trimmed = typeof text === 'string' ? text.trim() : '';
-    if (!trimmed) return { sent: false, reason: 'empty' };
+    const cleaned = typeof text === 'string' ? stripMarkdownForWeixin(text) : '';
+    if (!cleaned) return { sent: false, reason: 'empty' };
     if (!state.isConnected || !messaging) return { sent: false, reason: 'not_connected' };
     const initialTarget = replyTarget || resolveReplyTarget();
     if (!initialTarget.userId) return { sent: false, reason: 'no_reply_target' };
@@ -716,7 +890,7 @@ export async function createWeixinAdapter(options = {}) {
         const target = replyTarget || resolveReplyTarget();
         if (!target.userId) return { sent: false, reason: 'no_reply_target' };
         try {
-          await messaging.sendTextMessage(target.userId, trimmed, target.contextToken);
+          await messaging.sendTextMessage(target.userId, cleaned, target.contextToken);
           if (hasStepKey) sentSteps.set(conversationId, stepIndex);
           return { sent: true, attempts: attempt + 1 };
         } catch (err) {

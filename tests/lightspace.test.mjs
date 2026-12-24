@@ -2242,7 +2242,7 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
     assert.equal(fakeWx.sentTexts.length, 1);
     assert.equal(
       fakeWx.sentTexts[0].text,
-      '已派发给推广项目（`promotion`）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：promotion → pi/relay/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
+      '已派发给推广项目（promotion）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：promotion → pi/relay/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
     );
 
     // Case 2: Router reply already mentions the model -> no duplicate 派发模型 line

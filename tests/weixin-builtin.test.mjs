@@ -21,7 +21,9 @@ import {
   loadWeixinModules,
   renderQrTerminal,
   resolveWeixinStateDir,
+  stripMarkdownForWeixin,
 } from '../src/weixin.mjs';
+import { buildRouterSessionContext } from '../src/router-hook.mjs';
 import { handleClaudeRouterHook } from '../src/claude-router-hook.mjs';
 
 let tmpRoot;
@@ -331,4 +333,98 @@ test('claude-router-hook: SessionStart injects Router guidelines; Stop relays th
   calls.length = 0;
   assert.equal(await handleClaudeRouterHook({ hook_event_name: 'SessionStart' }, { env: { LIGHTSPACE_ROLE: 'worker' }, rpcCall }), undefined);
   assert.deepEqual(calls, []);
+});
+
+// ── Weixin Markdown → plain text fallback & Router style guideline ─────────
+
+test('weixin: stripMarkdownForWeixin cleans Markdown without harming URLs, paths, snake_case, math, globs or paragraphs', () => {
+  const cases = [
+    // headings & blockquotes
+    ['### 标题', '标题'],
+    ['## 标题 ##', '标题'],
+    ['#tag 保留 #123', '#tag 保留 #123'],
+    ['> 引用内容\n> > 嵌套引用\n>\n>10ms 保持不变', '引用内容\n嵌套引用\n\n>10ms 保持不变'],
+    ['> ### 引用里的标题', '引用里的标题'],
+    // bold / italic / inline code
+    ['这是**加粗**和__下划线粗体__以及*斜体*和_下划线斜体_', '这是加粗和下划线粗体以及斜体和下划线斜体'],
+    ['***重要***', '重要'],
+    ['**foo *bar* baz**', 'foo bar baz'],
+    ['`foo_bar_baz` 已修复', 'foo_bar_baz 已修复'],
+    ['``code`` 和单反引号 `x`', 'code 和单反引号 x'],
+    ['``a `b` c``', 'a `b` c'],
+    ['**`service.mjs`**', 'service.mjs'],
+    // links & file URLs
+    ['详见 [官网](https://space.lighttools.net)', '详见 官网 https://space.lighttools.net'],
+    ['[https://space.lighttools.net](https://space.lighttools.net)', 'https://space.lighttools.net'],
+    ['[**官网**](https://space.lighttools.net)', '官网 https://space.lighttools.net'],
+    ['**[官网](https://space.lighttools.net)**', '官网 https://space.lighttools.net'],
+    ['[notes.md](file:///data/docker/my%20notes.md#L10-L20)', '/data/docker/my notes.md#L10-L20'],
+    ['[维基](https://en.wikipedia.org/wiki/Foo_(bar))', '维基 https://en.wikipedia.org/wiki/Foo_(bar)'],
+    ['[doc](https://example.com/a__b__/index.html)', 'doc https://example.com/a__b__/index.html'],
+    // tables
+    ['| 项目 | 状态 |\n| --- | --- |\n| **pinmark** | 已上线 |\n| lightspace | __进行中__ |', '项目 | 状态\npinmark | 已上线\nlightspace | 进行中'],
+    ['项目 | 状态\n--- | ---\nA | B', '项目 | 状态\nA | B'],
+    ['| :--- | :---: | ---: |', ''],
+    ['| - | - |', '- | -'],
+    // fenced code blocks preserve internals
+    ['说明：\n```js\nconst x = a * b;\n# keep comment\nfoo_bar_baz\n```', '说明：\nconst x = a * b;\n# keep comment\nfoo_bar_baz'],
+    ['说明：\n```\nconst y = 2**3;\n```', '说明：\nconst y = 2**3;'],
+    // non-corruption guards
+    ['普通 URL：https://example.com/a__b__/c?x=1&y=2，还有 **https://example.com/z_1**', '普通 URL：https://example.com/a__b__/c?x=1&y=2，还有 https://example.com/z_1'],
+    ['变量 foo_bar_baz、foo__bar__baz、__init__.py、/data/my_dir/file_name.mjs', '变量 foo_bar_baz、foo__bar__baz、__init__.py、/data/my_dir/file_name.mjs'],
+    ['数学：2 * 3 = 6，2*3 + 4*5 = 26，2**3 + 4**5', '数学：2 * 3 = 6，2*3 + 4*5 = 26，2**3 + 4**5'],
+    ['通配符：*.mjs 和 *.cjs，以及 src/*.js', '通配符：*.mjs 和 *.cjs，以及 src/*.js'],
+    ['派发模型：app → agy/gemini-pro | web → codex/gpt-5\n\n上下文16k | 2h39m 21% | 5d22h 21%', '派发模型：app → agy/gemini-pro | web → codex/gpt-5\n\n上下文16k | 2h39m 21% | 5d22h 21%'],
+    ['第一段\n\n第二段\n\n第三段', '第一段\n\n第二段\n\n第三段'],
+    ['arr[i](x) 不是链接', 'arr[i](x) 不是链接'],
+    ['```', ''],
+  ];
+
+  for (const [input, expected] of cases) {
+    const once = stripMarkdownForWeixin(input);
+    assert.equal(once, expected, `input: ${JSON.stringify(input)}`);
+    // Idempotency check (skip inputs that embed Markdown inside stripped code fences/double backticks).
+    if (!input.includes('# keep comment') && input !== '``a `b` c``') {
+      assert.equal(stripMarkdownForWeixin(once), once, `idempotent: ${JSON.stringify(input)}`);
+    }
+  }
+});
+
+test('weixin: sendText applies stripMarkdownForWeixin and skips markdown-only empty output', async () => {
+  const sent = [];
+  const stateDir = join(tmpRoot, 'wx-strip-state');
+  const store = createLocalWeixinStore(stateDir);
+  store.saveAccount('bot@im', { token: 'tok', baseUrl: 'https://ilink.example', userId: 'owner' });
+  store.registerAccountId('bot@im');
+  const { fetchImpl } = createFakeFetch([
+    ['getupdates', async (_u, init) => {
+      await sleep(30);
+      if (init.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      return json({ ret: 0, msgs: [], get_updates_buf: '' });
+    }],
+    ['sendmessage', (_u, init) => { sent.push(JSON.parse(init.body)); return json({ ret: 0 }); }],
+  ]);
+  const adapter = await createWeixinAdapter({
+    weixinModules: createBuiltinWeixinModules({ fetchImpl }),
+    fallbackStateDir: stateDir,
+    sendRetryDelaysMs: [],
+  });
+  try {
+    await adapter.connect();
+    adapter.setReplyTargetForTest('owner', 'ctx1');
+    assert.deepEqual(await adapter.sendText('| --- | --- |'), { sent: false, reason: 'empty' });
+    const res = await adapter.sendText('### 完成\n\n已修复 `foo_bar_baz`，见 [详情](https://example.com)');
+    assert.equal(res.sent, true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].msg.item_list[0].text_item.text, '完成\n\n已修复 foo_bar_baz，见 详情 https://example.com');
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('router-hook: ROUTER_GUIDELINES includes concise plain-text Weixin reply style', async () => {
+  const ctx = await buildRouterSessionContext({ rpcCall: async () => null });
+  assert.match(ctx, /微信回复风格/);
+  assert.match(ctx, /纯文本/);
+  assert.match(ctx, /不使用 Markdown/);
 });
