@@ -101,8 +101,8 @@ AI Agent CLI（复用你已有的订阅，至少需要一个）：
 | 路径 | 内容 |
 | --- | --- |
 | `~/.lightspace/instances.json` | 实例注册表（一台机器可以跑多个完全隔离的实例） |
+| `~/.lightspace/models.json` | 机器级共享模型调度策略（同机多实例共用，支持单实例显式覆盖） |
 | `~/.lightspace/instances/<名>/lightspace.json` | 实例配置 |
-| `~/.lightspace/instances/<名>/models.json` | 模型调度策略 |
 | `~/.lightspace/instances/<名>/state/` | 运行期状态：队列、任务、笔记、定时任务、日志、微信凭证（权限 0700） |
 
 ## 6. 开机自启（可选）

@@ -51,6 +51,8 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
 
 ## 2. 模型调度策略 `models.json`
 
+默认存放在机器级共享路径 `~/.lightspace/models.json`（同机多实例共用同一份，改一次所有实例热加载生效）。如需单实例覆盖，可设置环境变量 `LIGHTSPACE_MODEL_POLICY`、把 `modelPolicyFile` 设为绝对路径或非默认相对路径（如 `./models.json` / `models.local.json`），或在 `lightspace.json` 中写内联 `modelPolicy`。
+
 Worker 选型 = **能力匹配** + **额度节奏** + **热窗口复用** + **历史学习**。
 
 ```jsonc
@@ -210,7 +212,7 @@ const mycli = {
 
 ### 5.3 让调度器知道它
 
-在 `config/models.json`（以及实例的 `models.json`）中为它加一个 `pool` 和至少一个 `profile`，自动选型就会考虑它。
+在 `config/models.json`（以及本机共享的 `~/.lightspace/models.json`）中为它加一个 `pool` 和至少一个 `profile`，自动选型就会考虑它。
 
 ### 5.4 补测试
 

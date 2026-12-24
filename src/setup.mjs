@@ -27,6 +27,8 @@ import {
   privateDir,
   registerInstance,
   ROOT,
+  saveModelPolicyFile,
+  sharedModelPolicyPath,
 } from './runtime.mjs';
 import {
   createLocalWeixinStore,
@@ -292,7 +294,7 @@ export function buildSetupConfig({
       client: enabledWorkers.length > 1 ? 'auto' : enabledWorkers[0],
       model: null,
     },
-    modelPolicyFile: 'models.json',
+    modelPolicyFile: 'shared',
     plugins: { enabled: [], dir: [] },
     projects: Array.isArray(projects) ? projects : [],
   };
@@ -410,8 +412,9 @@ export function formatFirstSteps({ instance, weixinBound, isDefault = true }) {
 
 /**
  * Interactive (or `--yes` non-interactive) onboarding wizard.
- * Writes `<dir>/lightspace.json` + `<dir>/models.json`, registers the instance and optionally
- * binds Weixin. Starting the service is left to the caller (returns `start: boolean`).
+ * Writes `<dir>/lightspace.json` and initializes the machine-level shared `models.json`
+ * (if not already present), registers the instance and optionally binds Weixin.
+ * Starting the service is left to the caller (returns `start: boolean`).
  */
 export async function runSetupWizard({
   yes = false,
@@ -512,7 +515,7 @@ export async function runSetupWizard({
     mkdirSync(chosenDir, { recursive: true });
     const stateDir = privateDir(join(chosenDir, 'state'));
     const cfgPath = join(chosenDir, 'lightspace.json');
-    const modelsPath = join(chosenDir, 'models.json');
+    const modelsPath = sharedModelPolicyPath(env);
     if (existsSync(cfgPath) && !force && reader) {
       if (!isYes(await ask(`  ${cfgPath} 已存在，覆盖吗？(y/N)`, 'N'))) throw new Error('已取消：保留现有配置（可加 --force 覆盖）');
     }
@@ -528,7 +531,8 @@ export async function runSetupWizard({
     });
     const writeConfig = () => writeFileSync(cfgPath, JSON.stringify(config, null, 2) + '\n');
     writeConfig();
-    writeFileSync(modelsPath, JSON.stringify(modelsPolicy, null, 2) + '\n');
+    const reusedSharedModels = existsSync(modelsPath);
+    if (!reusedSharedModels) saveModelPolicyFile(modelsPolicy, modelsPath);
     const registry = registerInstance(chosenInstance, chosenDir, { setDefault });
     write(`  ✓ 已生成配置 ${cfgPath}`);
 
@@ -581,7 +585,7 @@ export async function runSetupWizard({
     write('');
     write(`✓ 初始化完成  实例=${chosenInstance}${registry.default === chosenInstance ? '（默认）' : ''}  主 Agent=${chosenRouter}  Worker=${chosenWorkers.join(',')}`);
     write(`  配置：${cfgPath}`);
-    write(`  模型策略：${modelsPath}`);
+    write(`  模型策略：${modelsPath}${reusedSharedModels ? '（已复用本机共享配置）' : ''}`);
     if (!wantStart) {
       const i = registry.default === chosenInstance ? '' : ` -i ${chosenInstance}`;
       write(`  启动：lightspace${i}        （启动并进入工作台）`);

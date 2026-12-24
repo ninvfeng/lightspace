@@ -20,7 +20,7 @@ import {
   recommendRouter,
   requireClientAdapter,
 } from '../src/clients.mjs';
-import { instancesRegistryPath, loadInstancesRegistry } from '../src/runtime.mjs';
+import { instancesRegistryPath, loadInstancesRegistry, sharedModelPolicyPath } from '../src/runtime.mjs';
 
 // Never touch the real registry / ~/.lightspace / instance configs.
 let tmpRoot;
@@ -146,6 +146,9 @@ test('setup: wizard (piped) picks Router/Workers, registers project, binds Weixi
   assert.equal(saved.weixin.enabled, true);
   assert.equal(saved.weixin.stateDir, join(instDir, 'state', 'weixin'));
   assert.equal(saved.tmuxSession, 'lightspace-piped');
+  assert.equal(saved.modelPolicyFile, 'shared');
+  assert.equal(res.modelsPath, sharedModelPolicyPath());
+  assert.equal(existsSync(res.modelsPath), true);
   assert.equal(loadInstancesRegistry(instancesRegistryPath()).instances.piped, instDir);
 
   const out = io.text();
@@ -349,4 +352,29 @@ test('clients: Claude Router launch is self-contained (pane-scoped MCP + Session
   assert.equal(codexWorker.cmd[codexWorker.cmd.indexOf('--model') + 1], 'gpt-6.3-astra');
   assert.ok(codexWorker.cmd.includes('--dangerously-bypass-approvals-and-sandbox'));
   assert.ok(!codexWorker.cmd.includes('-c'));
+});
+
+test('setup: second instance on the same machine reuses existing shared models.json without overwriting', async () => {
+  const sharedPath = sharedModelPolicyPath();
+  const sentinel = { disabledClients: ['codebuddy'], pools: { agy: { share: 42, windows: { '5h': { durationHours: 5, budget: 30 } } } }, profiles: [] };
+  mkdirSync(join(tmpRoot, 'user-home'), { recursive: true });
+  writeFileSync(sharedPath, JSON.stringify(sentinel, null, 2));
+
+  const out = new PassThrough();
+  const chunks = [];
+  out.on('data', c => chunks.push(c.toString('utf8')));
+  const res = await runSetupWizard({
+    yes: true,
+    instanceName: 'second',
+    dir: join(tmpRoot, 'inst-second'),
+    workspace: tmpRoot,
+    output: out,
+    probeCommand: probeWith(['agy']),
+    detectAuth: authWith({ agy: 'ok' }),
+  });
+
+  assert.equal(res.modelsPath, sharedPath);
+  assert.equal(res.config.modelPolicyFile, 'shared');
+  assert.deepEqual(JSON.parse(readFileSync(sharedPath, 'utf8')), sentinel);
+  assert.match(chunks.join(''), /已复用本机共享配置/);
 });

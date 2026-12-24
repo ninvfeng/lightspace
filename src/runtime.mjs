@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,9 +29,15 @@ export function atomicWriteFileSync(filePath, content, { mode = 0o600 } = {}) {
   }
 }
 
-// Per-user Light Space home (instances registry + default instance dirs).
+// Per-user Light Space home (instances registry, shared model policy, and default instance dirs).
 export function lightspaceUserHome(env = process.env) {
   return resolve(env.LIGHTSPACE_USER_HOME || join(homedir(), '.lightspace'));
+}
+
+// Machine-level shared model policy (shared across all instances on the same host).
+export function sharedModelPolicyPath(env = process.env) {
+  if (env.LIGHTSPACE_SHARED_MODEL_POLICY) return resolve(env.LIGHTSPACE_SHARED_MODEL_POLICY);
+  return join(lightspaceUserHome(env), 'models.json');
 }
 
 // Registry lookup order: explicit env → legacy in-repo `config/instances.json` (existing installs)
@@ -128,7 +134,11 @@ export function paths(env = process.env) {
   const hash = createHash('sha256').update(state).digest('hex').slice(0, 12);
   const run = join(tmpdir(), `lightspace-${process.getuid?.() ?? 0}-${hash}`);
   const config = resolve(env.LIGHTSPACE_CONFIG || (home ? join(home, 'lightspace.json') : join(ROOT, 'config', 'lightspace.json')));
-  const modelPolicy = resolve(env.LIGHTSPACE_MODEL_POLICY || join(dirname(config), 'models.json'));
+  const sharedModelPolicy = sharedModelPolicyPath(env);
+  const modelPolicy = resolve(
+    env.LIGHTSPACE_MODEL_POLICY
+      || (existsSync(sharedModelPolicy) ? sharedModelPolicy : join(dirname(config), 'models.json')),
+  );
   return {
     root: ROOT,
     instance,
@@ -137,6 +147,7 @@ export function paths(env = process.env) {
     run,
     config,
     modelPolicy,
+    sharedModelPolicy,
     weixinState: join(state, 'weixin'),
     socket: join(run, 'service.sock'),
     supervisorPid: join(run, 'supervisor.pid'),
@@ -158,12 +169,35 @@ export function paths(env = process.env) {
 export function resolveModelPolicyPath(cfg = null, env = process.env) {
   if (env.LIGHTSPACE_MODEL_POLICY) return resolve(env.LIGHTSPACE_MODEL_POLICY);
   const p = paths(env);
-  const customFile = cfg?.modelPolicyFile;
-  const candidate = customFile ? resolve(dirname(p.config), customFile) : p.modelPolicy;
-  if (existsSync(candidate)) return candidate;
+  const raw = typeof cfg?.modelPolicyFile === 'string' ? cfg.modelPolicyFile.trim() : '';
+  const sharedPath = sharedModelPolicyPath(env);
   const bundled = join(ROOT, 'config', 'models.json');
+
+  // Explicit opt-in to the machine-level shared policy file
+  if (raw === 'shared') {
+    if (existsSync(sharedPath)) return sharedPath;
+    if (existsSync(bundled)) return bundled;
+    return sharedPath;
+  }
+  // Explicit per-instance / custom override (absolute path or non-default relative path like "./models.json")
+  if (raw && raw !== 'models.json') {
+    return isAbsolute(raw) ? resolve(raw) : resolve(dirname(p.config), raw);
+  }
+  // Default / legacy "models.json": prefer machine-level shared file when present,
+  // then fall back to instance-local file for backward compatibility, then repo default.
+  if (existsSync(sharedPath)) return sharedPath;
+  const instanceCandidate = join(dirname(p.config), raw || 'models.json');
+  if (existsSync(instanceCandidate)) return instanceCandidate;
   if (existsSync(bundled)) return bundled;
-  return candidate;
+  return sharedPath;
+}
+
+export function saveModelPolicyFile(policy, filePath = sharedModelPolicyPath()) {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    throw new Error('模型策略配置必须是 JSON 对象');
+  }
+  atomicWriteFileSync(filePath, JSON.stringify(policy, null, 2) + '\n', { mode: 0o644 });
+  return filePath;
 }
 
 export function loadModelPolicyFile(filePath = paths().modelPolicy) {

@@ -12,6 +12,9 @@ import {
   loadInstancesRegistry,
   paths,
   registerInstance,
+  resolveModelPolicyPath,
+  saveModelPolicyFile,
+  sharedModelPolicyPath,
 } from '../src/runtime.mjs';
 import { parseGlobalArgs, reloadAllInstances, verifyBoot } from '../src/cli.mjs';
 import { runSupervisor } from '../src/supervisor.mjs';
@@ -71,6 +74,8 @@ const ISOLATED_ENV_KEYS = [
   'LIGHTSPACE_INSTANCE',
   'LIGHTSPACE_INSTANCES_FILE',
   'LIGHTSPACE_MODEL_POLICY',
+  'LIGHTSPACE_SHARED_MODEL_POLICY',
+  'LIGHTSPACE_USER_HOME',
   'LIGHTSPACE_SUPERVISED',
   'LIGHTSPACE_SUPERVISOR_PID',
 ];
@@ -99,6 +104,7 @@ before(() => {
   for (const k of ISOLATED_ENV_KEYS) delete process.env[k];
   process.env.LIGHTSPACE_STATE = join(tmpRoot, 'state');
   process.env.LIGHTSPACE_INSTANCES_FILE = join(tmpRoot, 'empty-instances.json');
+  process.env.LIGHTSPACE_USER_HOME = join(tmpRoot, 'user-home');
   mkdirSync(process.env.LIGHTSPACE_STATE, { recursive: true });
 });
 
@@ -4406,6 +4412,157 @@ test('panel usage: reads agy/claude statusline caches and shows used % under eac
     ]);
     assert.deepEqual(rows[5], { text: '已用 5h 12% 2h · 7d 0%', cliIdx: 1 });
     assert.equal(rows.length, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('machine-level shared models.json applies across instances, hot-reloads on edit, and preserves explicit overrides', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lightspace-shared-policy-'));
+  const userHome = join(dir, 'home');
+  const instA = join(dir, 'feng');
+  const instB = join(dir, 'lvlv');
+  const stateA = join(instA, 'state');
+  const stateB = join(instB, 'state');
+  mkdirSync(stateA, { recursive: true });
+  mkdirSync(stateB, { recursive: true });
+
+  const basePolicy = {
+    disabledClients: ['codebuddy'],
+    pacing: { baseTarget: 0.15, curveExponent: 1.35, warmAffinityBonus: 28, warmMinFit: 70, avoidPenalty: -80, routerTurnUnits: 0.5 },
+    complexityCost: { low: 1, medium: 2, high: 4 },
+    pools: {
+      agy: { label: 'AGY', share: 30, costScale: 1, unitName: 'u', windows: { '5h': { durationHours: 5, budget: 30 } } },
+      claude: { label: 'Claude', share: 70, costScale: 1, unitName: 'u', windows: { '5h': { durationHours: 5, budget: 20 } } },
+    },
+    profiles: [
+      { id: 'agy/gemini-helium-high', client: 'agy', model: 'gemini-helium-high', pool: 'agy', enabled: true, fit: { backend: 88, general: 90 } },
+      { id: 'claude/claude-opus-5-6', client: 'claude', model: 'claude-opus-5-6', pool: 'claude', enabled: true, fit: { backend: 96, general: 92 } },
+    ],
+  };
+  const stalePolicyB = structuredClone(basePolicy);
+  stalePolicyB.disabledClients = [];
+  stalePolicyB.pools.agy.share = 99;
+
+  writeFileSync(join(instA, 'lightspace.json'), JSON.stringify({ instanceName: 'feng', modelPolicyFile: 'models.json' }, null, 2));
+  writeFileSync(join(instB, 'lightspace.json'), JSON.stringify({ instanceName: 'lvlv', modelPolicyFile: 'models.json' }, null, 2));
+  writeFileSync(join(instA, 'models.json'), JSON.stringify(basePolicy, null, 2));
+  writeFileSync(join(instB, 'models.json'), JSON.stringify(stalePolicyB, null, 2));
+
+  const envA = { LIGHTSPACE_USER_HOME: userHome, LIGHTSPACE_HOME: instA, LIGHTSPACE_STATE: stateA, LIGHTSPACE_CONFIG: join(instA, 'lightspace.json') };
+  const envB = { LIGHTSPACE_USER_HOME: userHome, LIGHTSPACE_HOME: instB, LIGHTSPACE_STATE: stateB, LIGHTSPACE_CONFIG: join(instB, 'lightspace.json') };
+  const sharedPath = sharedModelPolicyPath(envA);
+  assert.equal(sharedPath, join(userHome, 'models.json'));
+  assert.equal(sharedPath, sharedModelPolicyPath(envB));
+
+  try {
+    // 1. Before shared file exists, legacy instances fall back to their own models.json
+    assert.equal(resolveModelPolicyPath(loadConfig(envA), envA), join(instA, 'models.json'));
+    assert.equal(resolveModelPolicyPath(loadConfig(envB), envB), join(instB, 'models.json'));
+    assert.deepEqual(loadConfig(envB).modelPolicy.disabledClients, []);
+
+    // 2. Once shared file exists, both legacy "models.json" instances resolve to the same shared file
+    saveModelPolicyFile(basePolicy, sharedPath);
+    const cfgA = loadConfig(envA);
+    const cfgB = loadConfig(envB);
+    assert.equal(resolveModelPolicyPath(cfgA, envA), sharedPath);
+    assert.equal(resolveModelPolicyPath(cfgB, envB), sharedPath);
+    assert.deepEqual(cfgA.modelPolicy.disabledClients, ['codebuddy']);
+    assert.deepEqual(cfgB.modelPolicy.disabledClients, ['codebuddy']);
+    assert.equal(cfgB.modelPolicy.pools.agy.share, 30);
+
+    // 3. Editing the shared file propagates immediately to both schedulers
+    const prevUserHome = process.env.LIGHTSPACE_USER_HOME;
+    process.env.LIGHTSPACE_USER_HOME = userHome;
+    try {
+      const fakeNow = Date.parse('2026-12-24T10:00:00+09:00');
+      const schedA = createModelScheduler({ getConfig: () => cfgA, now: () => fakeNow, disablePersist: true });
+      const schedB = createModelScheduler({ getConfig: () => cfgB, now: () => fakeNow, disablePersist: true });
+      assert.equal(schedA.getQuotaSummary(fakeNow).policyPath, sharedPath);
+      assert.equal(schedB.getQuotaSummary(fakeNow).policyPath, sharedPath);
+      assert.deepEqual(schedA.getPolicy(), schedB.getPolicy());
+      assert.equal(schedA.selectModel({ taskType: 'backend', text: '写接口', now: fakeNow }).profileId, 'claude/claude-opus-5-6');
+      assert.equal(schedB.selectModel({ taskType: 'backend', text: '写接口', now: fakeNow }).profileId, 'claude/claude-opus-5-6');
+
+      await new Promise(r => setTimeout(r, 20));
+      const updated = structuredClone(basePolicy);
+      updated.disabledClients = ['codebuddy', 'pi'];
+      updated.pools.claude.share = 80;
+      updated.profiles.find(p => p.id === 'agy/gemini-helium-high').fit.backend = 99;
+      updated.profiles.find(p => p.id === 'claude/claude-opus-5-6').fit.backend = 60;
+      saveModelPolicyFile(updated, sharedPath);
+
+      assert.deepEqual(schedA.getPolicy().disabledClients, ['codebuddy', 'pi']);
+      assert.deepEqual(schedB.getPolicy().disabledClients, ['codebuddy', 'pi']);
+      assert.equal(schedA.getQuotaSummary(fakeNow).pools.find(p => p.poolId === 'claude').share, 80);
+      assert.equal(schedB.getQuotaSummary(fakeNow).pools.find(p => p.poolId === 'claude').share, 80);
+      assert.equal(schedA.selectModel({ taskType: 'backend', text: '写接口', now: fakeNow }).profileId, 'agy/gemini-helium-high');
+      assert.equal(schedB.selectModel({ taskType: 'backend', text: '写接口', now: fakeNow }).profileId, 'agy/gemini-helium-high');
+    } finally {
+      if (prevUserHome === undefined) delete process.env.LIGHTSPACE_USER_HOME;
+      else process.env.LIGHTSPACE_USER_HOME = prevUserHome;
+    }
+
+    // 4. Explicit overrides still work (env, explicit relative "./models.json", absolute path, inline modelPolicy)
+    const customAbs = join(dir, 'override.json');
+    writeFileSync(customAbs, JSON.stringify({ disabledClients: ['agy'] }, null, 2));
+    assert.equal(resolveModelPolicyPath(cfgA, { ...envA, LIGHTSPACE_MODEL_POLICY: customAbs }), customAbs);
+    assert.equal(resolveModelPolicyPath({ modelPolicyFile: './models.json' }, envB), join(instB, 'models.json'));
+    assert.equal(resolveModelPolicyPath({ modelPolicyFile: 'models.local.json' }, envB), join(instB, 'models.local.json'));
+    assert.equal(resolveModelPolicyPath({ modelPolicyFile: customAbs }, envB), customAbs);
+    assert.equal(resolveModelPolicyPath({ modelPolicyFile: 'shared' }, envB), sharedPath);
+
+    writeFileSync(join(instB, 'lightspace.json'), JSON.stringify({
+      instanceName: 'lvlv',
+      modelPolicyFile: 'shared',
+      modelPolicy: { disabledClients: ['pi'] },
+    }, null, 2));
+    const overriddenB = loadConfig(envB);
+    assert.deepEqual(overriddenB.modelPolicy.disabledClients, ['pi']);
+    assert.equal(overriddenB.modelPolicy.pools.agy.share, 30);
+
+    // 5. Running service hot-reloads config.modelPolicy and invalidates capabilities cache on shared file edit
+    const prevKeys = {
+      LIGHTSPACE_USER_HOME: process.env.LIGHTSPACE_USER_HOME,
+      LIGHTSPACE_HOME: process.env.LIGHTSPACE_HOME,
+      LIGHTSPACE_STATE: process.env.LIGHTSPACE_STATE,
+      LIGHTSPACE_CONFIG: process.env.LIGHTSPACE_CONFIG,
+    };
+    process.env.LIGHTSPACE_USER_HOME = userHome;
+    process.env.LIGHTSPACE_HOME = instA;
+    process.env.LIGHTSPACE_STATE = stateA;
+    process.env.LIGHTSPACE_CONFIG = join(instA, 'lightspace.json');
+    const fakeTmux = createFakeTmux();
+    const fakeWx = createFakeWeixinModules();
+    const sock = join(dir, 'shared-policy-svc.sock');
+    let svc;
+    try {
+      svc = await startLightspaceService({
+        socketPath: sock,
+        tmux: fakeTmux.tmux,
+        weixinModules: fakeWx.modules,
+        configureAgy: false,
+        disableTmuxFallback: true,
+        flushIntervalMs: 30,
+        probeCapabilities: async cfg => ({ disabledClients: [...(cfg.modelPolicy?.disabledClients || [])] }),
+      });
+      const cap1 = await rpcCall('capabilities', {}, { socketPath: sock });
+      assert.deepEqual(cap1.disabledClients, ['codebuddy', 'pi']);
+      await new Promise(r => setTimeout(r, 20));
+      const updated2 = structuredClone(basePolicy);
+      updated2.disabledClients = ['codex'];
+      saveModelPolicyFile(updated2, sharedPath);
+      await waitFor(async () => {
+        const cap = await rpcCall('capabilities', {}, { socketPath: sock });
+        return cap.disabledClients.length === 1 && cap.disabledClients[0] === 'codex';
+      }, 2000);
+    } finally {
+      if (svc) await svc.close();
+      for (const [k, v] of Object.entries(prevKeys)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

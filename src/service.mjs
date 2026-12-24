@@ -15,9 +15,11 @@ import {
   ensureAgyMcpConfig,
   ensureCodexHooksConfig,
   loadConfig,
+  loadModelPolicyFile,
   mergeNoProxy,
   paths,
   privateDir,
+  resolveModelPolicyPath,
   ROOT,
   saveProjects,
   uid,
@@ -302,8 +304,14 @@ export async function startLightspaceService(options = {}) {
   }
 
   let configMtimeMs = 0;
+  let policyFilePath = null;
+  let policyMtimeMs = -1;
   try {
     if (existsSync(p.config)) configMtimeMs = statSync(p.config).mtimeMs;
+  } catch {}
+  try {
+    policyFilePath = resolveModelPolicyPath(config);
+    if (policyFilePath && existsSync(policyFilePath)) policyMtimeMs = statSync(policyFilePath).mtimeMs;
   } catch {}
 
   async function reloadConfig({ silent = false } = {}) {
@@ -318,14 +326,20 @@ export async function startLightspaceService(options = {}) {
         workerDefaults: next.workerDefaults,
         models: next.models,
         modelPolicyFile: next.modelPolicyFile,
+        inlineModelPolicy: next.inlineModelPolicy,
         modelPolicy: next.modelPolicy,
         projects: next.projects,
         plugins: next.plugins,
         router: { ...config.router, ...(next.router || {}) },
         panel: { ...config.panel, ...(next.panel || {}) },
       };
+      cachedCapabilities = null;
       if (!options.pluginRegistry) pluginRegistry = await loadPluginRegistry(config.plugins);
       if (existsSync(p.config)) configMtimeMs = statSync(p.config).mtimeMs;
+      try {
+        policyFilePath = resolveModelPolicyPath(config);
+        policyMtimeMs = (policyFilePath && existsSync(policyFilePath)) ? statSync(policyFilePath).mtimeMs : -1;
+      } catch {}
       if (!silent) log(`已热加载配置：${p.config}`);
       return {
         reloaded: true,
@@ -340,11 +354,32 @@ export async function startLightspaceService(options = {}) {
   }
 
   function checkConfigHotReload() {
-    if (options.config || !existsSync(p.config)) return;
+    if (options.config) return;
+    if (existsSync(p.config)) {
+      try {
+        const mtime = statSync(p.config).mtimeMs;
+        if (mtime && mtime !== configMtimeMs) {
+          void reloadConfig().catch(err => log(`热加载配置失败：${err.message}`));
+          return;
+        }
+      } catch {}
+    }
     try {
-      const mtime = statSync(p.config).mtimeMs;
-      if (mtime && mtime !== configMtimeMs) {
-        void reloadConfig().catch(err => log(`热加载配置失败：${err.message}`));
+      const nextPolicyPath = resolveModelPolicyPath(config);
+      const nextPolicyMtime = (nextPolicyPath && existsSync(nextPolicyPath))
+        ? statSync(nextPolicyPath).mtimeMs
+        : -1;
+      if (nextPolicyPath !== policyFilePath || nextPolicyMtime !== policyMtimeMs) {
+        const prevPath = policyFilePath;
+        const prevMtime = policyMtimeMs;
+        policyFilePath = nextPolicyPath;
+        policyMtimeMs = nextPolicyMtime;
+        const filePolicy = loadModelPolicyFile(nextPolicyPath);
+        config.modelPolicy = { ...filePolicy, ...(config.inlineModelPolicy || {}) };
+        cachedCapabilities = null;
+        if (prevMtime !== -1 || prevPath !== nextPolicyPath) {
+          log(`检测到模型调度配置变更，已热加载：${nextPolicyPath}`);
+        }
       }
     } catch {}
   }

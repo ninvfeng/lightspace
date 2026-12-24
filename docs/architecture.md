@@ -98,9 +98,9 @@ Worker 的提问（`[Worker:app 提问]`）会先交给主 Agent：能按「已�
 ```text
 ~/.lightspace/
 ├─ instances.json                 实例注册表（default + 名称 → 目录）
+├─ models.json                    机器级共享模型调度策略（额度池、能力评分，多实例共用）
 └─ instances/<名>/
    ├─ lightspace.json             实例配置（主 Agent、Worker 默认、微信、项目、插件）
-   ├─ models.json                 模型调度策略（额度池、能力评分）
    └─ state/                      运行期状态（0700）
       ├─ inbox.json tasks.json projects.json notes.json decisions.json schedules.json
       ├─ events.jsonl             事件流水（路由先验学习的数据来源）
