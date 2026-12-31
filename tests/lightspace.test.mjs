@@ -717,7 +717,7 @@ test('agy and pi screen detection handle custom statusLine and pi editor box', (
 test('claude workspace trust prompt detection handles cursor on No, exit and Yes, I trust this folder with throttling', async () => {
   const trustDefaultNo = [
     ' Accessing workspace:',
-    ' /home/user/aisite/prompt',
+    ' /home/user/demo-app',
     ' Quick safety check: Is this a project you created or one you trust?',
     ' ⚠ This folder pre-approves 11 tool permissions in .claude/settings.local.json:',
     ' Trusting this folder loads .claude/settings.local.json.',
@@ -729,7 +729,7 @@ test('claude workspace trust prompt detection handles cursor on No, exit and Yes
 
   const trustDefaultYes = [
     ' Accessing workspace:',
-    ' /home/user/aisite/prompt',
+    ' /home/user/demo-app',
     ' Quick safety check: Is this a project you created or one you trust?',
     ' ❯ Yes, I trust this folder',
     '   No, exit',
@@ -860,19 +860,19 @@ test('claude workspace trust prompt detection handles cursor on No, exit and Yes
   }
 });
 
-test('agy MCP and hooks config upsert preserves existing pihub/herdr entries', () => {
+test('agy MCP and hooks config upsert preserves existing third-party entries', () => {
   const mcpPath = join(tmpRoot, 'mcp_config.json');
-  writeFileSync(mcpPath, JSON.stringify({ mcpServers: { pihub: { command: 'node', args: ['pihub.mjs'] } } }));
+  writeFileSync(mcpPath, JSON.stringify({ mcpServers: { otherMcp: { command: 'node', args: ['otherMcp.mjs'] } } }));
   ensureAgyMcpConfig(mcpPath);
   const mcp = JSON.parse(readFileSync(mcpPath, 'utf8'));
-  assert.ok(mcp.mcpServers.pihub);
+  assert.ok(mcp.mcpServers.otherMcp);
   assert.ok(mcp.mcpServers.lightspace);
 
   const hooksPath = join(tmpRoot, 'hooks.json');
-  writeFileSync(hooksPath, JSON.stringify({ herdr: { PreInvocation: [{ type: 'command', command: 'echo hi' }] } }));
+  writeFileSync(hooksPath, JSON.stringify({ otherHook: { PreInvocation: [{ type: 'command', command: 'echo hi' }] } }));
   ensureAgyHooksConfig(hooksPath);
   const hooks = JSON.parse(readFileSync(hooksPath, 'utf8'));
-  assert.ok(hooks.herdr);
+  assert.ok(hooks.otherHook);
   assert.ok(hooks['lightspace-router'].SessionStart);
   assert.ok(hooks['lightspace-router'].PreInvocation);
   assert.ok(hooks['lightspace-router'].Stop);
@@ -1152,7 +1152,7 @@ test('parseNewCommand recognizes /new and [微信消息] /new with optional trai
   assert.deepEqual(parseNewCommand('/new'), { rest: '' });
   assert.deepEqual(parseNewCommand('  /NEW  '), { rest: '' });
   assert.deepEqual(parseNewCommand('[微信消息] /new'), { rest: '' });
-  assert.deepEqual(parseNewCommand('/new 帮我看下 expm'), { rest: '帮我看下 expm' });
+  assert.deepEqual(parseNewCommand('/new 帮我看下 demo-app'), { rest: '帮我看下 demo-app' });
   assert.deepEqual(parseNewCommand('[微信消息] /new   继续排查'), { rest: '继续排查' });
   assert.equal(parseNewCommand('/newsletter'), null);
   assert.equal(parseNewCommand('请帮我 /new'), null);
@@ -1327,11 +1327,11 @@ test('panel layout helpers and frame renderer handle CJK alignment, narrow mode,
       weixin: { connected: true, accountId: 'wx-1' },
       inboxPending: 0,
       workerDefaults: { client: 'agy', model: null },
-      projects: [{ id: 'expm', cwd: '/tmp/expm' }],
-      workers: [{ project: 'expm', windowId: '@3', client: 'pi', model: 'zhipu/glm-5.4', busy: true, taskId: 'T1234AB' }],
+      projects: [{ id: 'demo-app', cwd: '/tmp/demo-app' }],
+      workers: [{ project: 'demo-app', windowId: '@3', client: 'pi', model: 'zhipu/glm-5.4', busy: true, taskId: 'T1234AB' }],
       tasks: [{
         id: 'T1234AB',
-        project: 'expm',
+        project: 'demo-app',
         client: 'pi',
         model: 'zhipu/glm-5.4',
         state: 'running',
@@ -1391,9 +1391,9 @@ test('panel layout helpers and frame renderer handle CJK alignment, narrow mode,
   assert.equal(hitRouter.itemIdx, 0);
   assert.match(hitTestPanel(sampleState, 8, 6, dims).zone, /^note/);
 
-  const hitExpm = hitTestPanel(sampleState, wb.x + 6, wb.listStartY + 1, dims);
-  assert.equal(hitExpm.zone, 'workers');
-  assert.equal(hitExpm.itemIdx, 1);
+  const hitDemo = hitTestPanel(sampleState, wb.x + 6, wb.listStartY + 1, dims);
+  assert.equal(hitDemo.zone, 'workers');
+  assert.equal(hitDemo.itemIdx, 1);
 
   // 单屏布局：右列为 笔记 + CLI
   assert.ok(wide.includes('笔记 (0/0)'));
@@ -1466,7 +1466,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       }
     },
     "codebuddy": {
-      "label": "CodeBuddy (hy4std / MiniMax M4)",
+      "label": "CodeBuddy (hunyuan-std / MiniMax M4)",
       "share": 8,
       "costScale": 5,
       "unitName": "积分",
@@ -1492,7 +1492,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       }
     },
     "relay": {
-      "label": "Sub2API (GPT-6.3 Astra)",
+      "label": "Relay (GPT-6.3 Astra)",
       "share": 25,
       "costScale": 1,
       "unitName": "u",
@@ -1614,7 +1614,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       "pool": "codebuddy",
       "enabled": true,
       "label": "CodeBuddy MiniMax M4",
-      "notes": "CodeBuddy 优先主力，MiniMax M4 综合能力均衡，适合前后端开发、轻量与常规任务，与 hy4std 共享 CodeBuddy 每日 100 积分",
+      "notes": "CodeBuddy 优先主力，MiniMax M4 综合能力均衡，适合前后端开发、轻量与常规任务，与 hunyuan-std 共享 CodeBuddy 每日 100 积分",
       "avoid": [],
       "fit": {
         "important": 76,
@@ -1628,12 +1628,12 @@ const FULL_MODELS_POLICY_FIXTURE = {
       }
     },
     {
-      "id": "codebuddy/hy4std",
+      "id": "codebuddy/hunyuan-std",
       "client": "codebuddy",
-      "model": "hy4std",
+      "model": "hunyuan-std",
       "pool": "codebuddy",
       "enabled": true,
-      "label": "CodeBuddy hy4std",
+      "label": "CodeBuddy hunyuan-std",
       "notes": "CodeBuddy 备选（优先使用 MiniMax M4），每天 100 积分",
       "avoid": [
         "important"
@@ -1676,7 +1676,7 @@ const FULL_MODELS_POLICY_FIXTURE = {
       "pool": "relay",
       "enabled": true,
       "label": "GPT-6.3 Astra",
-      "notes": "自建中转唯一启用模型，擅长后端逻辑与脚本杂活，不用于前端 UI",
+      "notes": "中转模型，擅长后端逻辑与脚本杂活，不用于前端 UI",
       "avoid": [
         "frontend",
         "frontend_small"
@@ -1800,14 +1800,14 @@ test('model scheduler classifies tasks and routes to appropriate CLI/model inclu
   assert.equal(chore.client, 'pi');
   assert.equal(chore.model, 'relay/gpt-6.3-astra');
 
-  // Data-pulling/checking on promotion project routes to chore -> pi/relay/gpt-6.3-astra (not writing/agy)
-  const promoProj = { id: 'promotion', description: '各项目推广材料、渠道效果、官网访问与 Plausible 数据统计' };
+  // Data-pulling/checking on marketing project routes to chore -> pi/relay/gpt-6.3-astra (not writing/agy)
+  const promoProj = { id: 'marketing', description: '各项目推广材料、渠道效果与官网访问数据统计' };
   const promoPull1 = scheduler.selectModel({ text: '帮我看看推广项目, 取一下最新数据', project: promoProj });
   assert.equal(promoPull1.taskType, 'chore');
   assert.equal(promoPull1.profileId, 'pi/relay/gpt-6.3-astra');
 
   const promoPull2 = scheduler.selectModel({
-    text: '请查看一下推广项目（promotion）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
+    text: '请查看一下推广项目（marketing）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
     project: promoProj,
   });
   assert.equal(promoPull2.taskType, 'chore');
@@ -1971,7 +1971,7 @@ test('service RPC supports model_recommend, quota_status, quota_set, quota_reset
       modelPolicyFile: createFullModelsPolicyFixture('models-quota-rpc.json'),
       router: { client: 'agy', windowName: 'router' },
       workerDefaults: { client: 'auto', model: null },
-      projects: [{ id: 'expm', cwd: tmpRoot, description: 'EXPM' }],
+      projects: [{ id: 'demo-app', cwd: tmpRoot, description: 'Demo' }],
     },
   });
 
@@ -1983,7 +1983,7 @@ test('service RPC supports model_recommend, quota_status, quota_set, quota_reset
     // Keep codebuddy 1d window on-pace so wall-clock afternoon expiring_surplus doesn't skew frontend_small routing.
     await rpcCall('quota_set', { pool: 'codebuddy', window: '1d', used: 80 }, { socketPath: sock });
 
-    const dispatched = await rpcCall('worker_send', { project: 'expm', text: '微调弹窗按钮颜色' }, { socketPath: sock });
+    const dispatched = await rpcCall('worker_send', { project: 'demo-app', text: '微调弹窗按钮颜色' }, { socketPath: sock });
     assert.match(dispatched.taskId, /^T\d{3,}$/);
     assert.equal(dispatched.client, 'claude');
     assert.equal(dispatched.model, 'claude-sonnet-5-5');
@@ -2282,11 +2282,11 @@ test('Status bar token speed and clipped 7d quota pct restored from agy usage ca
 
 test('Weixin reply includes dispatched worker model and avoids duplication when already mentioned', async () => {
   assert.equal(
-    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给推广项目 Worker'),
-    '派发模型：promotion → pi/relay/gpt-6.3-astra',
+    formatDispatchSummary([{ project: 'marketing', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给推广项目 Worker'),
+    '派发模型：marketing → pi/relay/gpt-6.3-astra',
   );
   assert.equal(
-    formatDispatchSummary([{ project: 'promotion', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给 promotion（pi/relay/gpt-6.3-astra）'),
+    formatDispatchSummary([{ project: 'marketing', client: 'pi', model: 'relay/gpt-6.3-astra', profileId: 'pi/relay/gpt-6.3-astra' }], '已派发给 marketing（pi/relay/gpt-6.3-astra）'),
     '',
   );
 
@@ -2309,7 +2309,7 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
       modelPolicyFile: createFullModelsPolicyFixture('models-dispatch.json'),
       router: { client: 'agy', windowName: 'router' },
       workerDefaults: { client: 'auto', model: null },
-      projects: [{ id: 'promotion', cwd: tmpRoot, description: '推广项目数据统计', aliases: ['推广'] }],
+      projects: [{ id: 'marketing', cwd: tmpRoot, description: '推广项目数据统计', aliases: ['推广'] }],
     },
   });
 
@@ -2322,14 +2322,14 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
 
     // Dispatch worker -> should pick pi/relay/gpt-6.3-astra
     const dispatched = await rpcCall('worker_send', {
-      project: 'promotion',
-      text: '请查看一下推广项目（promotion）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
+      project: 'marketing',
+      text: '请查看一下推广项目（marketing）当前状态，执行/获取最新数据，并把最新的关键数据和情况汇总反馈给我。',
     }, { socketPath: sock });
     assert.equal(dispatched.profileId, 'pi/relay/gpt-6.3-astra');
 
     // Case 1: Router reply omits model -> service automatically includes 派发模型 line above status footer
     await rpcCall('router_turn_done', {
-      text: '已派发给推广项目（`promotion`）Worker 去检查当前状态并拉取最新数据。',
+      text: '已派发给推广项目（`marketing`）Worker 去检查当前状态并拉取最新数据。',
       conversationId: 'conv-disp',
       stepIndex: 1,
       contextTokens: 14200,
@@ -2337,12 +2337,12 @@ test('Weixin reply includes dispatched worker model and avoids duplication when 
     assert.equal(fakeWx.sentTexts.length, 1);
     assert.equal(
       fakeWx.sentTexts[0].text,
-      '已派发给推广项目（promotion）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：promotion → pi/relay/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
+      '已派发给推广项目（marketing）Worker 去检查当前状态并拉取最新数据。\n\n派发模型：marketing → pi/relay/gpt-6.3-astra\n上下文14k | 2h27m 24% | 5d22h 22%',
     );
 
     // Case 2: Router reply already mentions the model -> no duplicate 派发模型 line
     await rpcCall('worker_send', {
-      project: 'promotion',
+      project: 'marketing',
       text: '再取一下最新数据',
     }, { socketPath: sock });
     await rpcCall('router_turn_done', {
@@ -2796,7 +2796,7 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
   const multiRoot = join(tmpRoot, 'multi');
   const workDir = join(multiRoot, 'work');
   const personalDir = join(multiRoot, 'personal');
-  const promoDir = join(multiRoot, 'promotion');
+  const promoDir = join(multiRoot, 'marketing');
   mkdirSync(workDir, { recursive: true });
   mkdirSync(personalDir, { recursive: true });
   mkdirSync(promoDir, { recursive: true });
@@ -2813,13 +2813,13 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
     instanceName: 'work',
     workspace: multiRoot,
     tmuxSession: 'lightspace-work',
-    projects: [{ id: 'promotion', cwd: promoDir }],
+    projects: [{ id: 'marketing', cwd: promoDir }],
   }));
   writeFileSync(join(personalDir, 'lightspace.json'), JSON.stringify({
     instanceName: 'personal',
     workspace: personalDir,
     tmuxSession: 'lightspace-personal',
-    projects: [{ id: 'promotion', cwd: promoDir }],
+    projects: [{ id: 'marketing', cwd: promoDir }],
   }));
 
   const workEnv = { LIGHTSPACE_INSTANCES_FILE: regFile, LIGHTSPACE_INSTANCE: 'work' };
@@ -2883,7 +2883,7 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
       tmuxSession: 'lightspace-work',
       weixin: { enabled: true, stateDir: cfgWork.weixin.stateDir },
       panel: { enabled: false },
-      projects: [{ id: 'promotion', cwd: promoDir }],
+      projects: [{ id: 'marketing', cwd: promoDir }],
     },
   });
 
@@ -2902,7 +2902,7 @@ test('multi-instance: registry resolution, CLI global arg parsing, isolated weix
       tmuxSession: 'lightspace-personal',
       weixin: { enabled: true, stateDir: cfgPersonal.weixin.stateDir },
       panel: { enabled: false },
-      projects: [{ id: 'promotion', cwd: promoDir }],
+      projects: [{ id: 'marketing', cwd: promoDir }],
     },
   });
 
@@ -3015,18 +3015,18 @@ test('已拍板决定 store: scope cap, supersedes retire, prompt format, persis
   const file = join(tmpRoot, 'decisions-unit.json');
   rmSync(file, { force: true });
   const store = createDecisionsStore({ filePath: file, maxPerScope: 2 });
-  const a = store.add({ rule: 'expm 测试环境可直接上线', quote: '测试环境随便发', scope: 'expm' });
-  const b = store.add({ rule: '不做 Windows 兼容', kind: '不做', scope: 'expm' });
+  const a = store.add({ rule: 'demo-app 测试环境可直接上线', quote: '测试环境随便发', scope: 'demo-app' });
+  const b = store.add({ rule: '不做 Windows 兼容', kind: '不做', scope: 'demo-app' });
   assert.equal(a.decision.id, 'D001');
   assert.equal(b.decision.kind, 'dont');
-  assert.throws(() => store.add({ rule: '第三条', scope: 'expm' }), /上限 2/);
-  const c = store.add({ rule: 'expm 测试/预发环境都可直接上线', scope: 'expm', supersedes: ['D001'] });
+  assert.throws(() => store.add({ rule: '第三条', scope: 'demo-app' }), /上限 2/);
+  const c = store.add({ rule: 'demo-app 测试/预发环境都可直接上线', scope: 'demo-app', supersedes: ['D001'] });
   assert.deepEqual(c.replaced, ['D001']);
   assert.equal(store.get('D001'), null);
   store.add({ rule: '回复用简体中文' });
-  const prompt = store.formatForPrompt({ scopes: ['global', 'expm'] });
+  const prompt = store.formatForPrompt({ scopes: ['global', 'demo-app'] });
   assert.match(prompt, /已拍板决定/);
-  assert.match(prompt, /D002·不做·expm/);
+  assert.match(prompt, /D002·不做·demo-app/);
   assert.match(prompt, /回复用简体中文/);
   assert.equal(store.formatForPrompt({ scopes: ['other'] }), '');
   const reloaded = createDecisionsStore({ filePath: file, maxPerScope: 2 });
@@ -3465,24 +3465,24 @@ test('panel narrow portrait layout (38/40/48 cols) never overflows cols and pres
   const status = {
     service: { pid: 778082, instance: 'work', tmuxSession: 'lightspace-work', maxWorkers: 3, startedAt: now - 1800_000 },
     router: { alive: true, ready: true, busy: false, client: 'agy', model: 'default', windowId: '@1' },
-    weixin: { connected: true, accountId: '0e57a1a86ae6@im.bot' },
+    weixin: { connected: true, accountId: 'wx-demo@im.bot' },
     inboxPending: 2,
     projects: [
-      { id: 'prompt', description: '提示词站' },
+      { id: 'demo-app', description: '示例站点' },
       { id: 'lightspace', description: 'Light Space 轻空间' },
       { id: 'demoapp', description: 'Demoapp' },
     ],
     workers: [
-      { project: 'prompt', windowId: '@2', client: 'claude', model: 'claude-opus-5-5', busy: true, taskId: 'T022' },
+      { project: 'demo-app', windowId: '@2', client: 'claude', model: 'claude-opus-5-5', busy: true, taskId: 'T022' },
       { project: 'lightspace', windowId: '@3', client: 'agy', model: 'default', busy: false, taskId: null },
     ],
     tasks: [
-      { id: 'T022', project: 'prompt', client: 'claude', model: 'claude-opus-5-5', state: 'running', request: '为提示词网站新增收藏与分类筛选功能并适配移动端', startedAt: now - 125_000 },
+      { id: 'T022', project: 'demo-app', client: 'claude', model: 'claude-opus-5-5', state: 'running', request: '为示例网站新增收藏与分类筛选功能并适配移动端', startedAt: now - 125_000 },
       { id: 'T021', project: 'lightspace', client: 'agy', model: 'default', state: 'succeeded', request: '优化 Light Space 窄屏终端布局与鼠标命中测试', startedAt: now - 600_000, finishedAt: now - 420_000 },
     ],
     notesCount: 5,
     notes: [
-      { id: 'N011', title: '优化提示词网站详情页与移动端交互', content: '需要在竖屏手机端确保不出现横向滚动条，并且支持快速筛选。', category: 'todo', tags: ['mobile', 'ui'], source: 'weixin', updatedAt: now - 60_000, status: 'done', updates: [{ summary: '已完成响应式改造', taskId: 'T022', createdAt: now - 30_000 }] },
+      { id: 'N011', title: '优化示例网站详情页与移动端交互', content: '需要在竖屏手机端确保不出现横向滚动条，并且支持快速筛选。', category: 'todo', tags: ['mobile', 'ui'], source: 'weixin', updatedAt: now - 60_000, status: 'done', updates: [{ summary: '已完成响应式改造', taskId: 'T022', createdAt: now - 30_000 }] },
       { id: 'N012', title: '记录一个关于轻空间窄屏适配的想法', content: '在终端里 40 列也能顺畅浏览。', category: 'idea', tags: ['panel'], source: 'panel', updatedAt: now - 120_000 },
       { id: 'N013', title: '备忘：定期检查模型额度', content: '重点观察 claude 与 agy 的 5 小时窗口节奏。', category: 'memo', tags: [], source: 'panel', updatedAt: now - 180_000 },
       { id: 'N014', title: '思考：窄屏弹窗操作体验', content: '保证保存与取消按钮可直接点按。', category: 'thought', tags: [], source: 'panel', updatedAt: now - 240_000 },
@@ -4408,10 +4408,10 @@ test('reply policy: direct Weixin user turns are never silently swallowed, and W
 
     // 5. Concurrent worker + weixin messages queued while Router is busy:
     //    worker turn in progress finishes with [NO_REPLY] (silenced), then mixed/user turn delivers reliably.
-    await rpcCall('send', { source: 'worker', text: '[Worker:ops] 中间进度' }, { socketPath: sock });
+    await rpcCall('send', { source: 'worker', text: '[Worker:demo] 中间进度' }, { socketPath: sock });
     await waitFor(() => svc.router.busy);
     // While worker turn is running, enqueue both another worker event and a direct Weixin user message
-    await rpcCall('send', { source: 'worker', text: '[Worker:ops] 仍在跑' }, { socketPath: sock });
+    await rpcCall('send', { source: 'worker', text: '[Worker:demo] 仍在跑' }, { socketPath: sock });
     await rpcCall('weixin_inject_test', { text: '顺便查下状态' }, { socketPath: sock });
     // Finish the pure worker turn with [NO_REPLY] -> silenced!
     const workerSilentRes = await rpcCall('router_turn_done', {
@@ -4426,13 +4426,13 @@ test('reply policy: direct Weixin user turns are never silently swallowed, and W
     // Wait for queued mixed batch (contains Weixin user message) to flush into Router
     await waitFor(() => svc.router.busy);
     const mixedRes = await rpcCall('router_turn_done', {
-      text: '一切正常，ops 仍在运行中',
+      text: '一切正常，demo 仍在运行中',
       conversationId: 'c-user',
       stepIndex: 15,
     }, { socketPath: sock });
     assert.equal(mixedRes.weixin.sent, true);
     assert.equal(fakeWx.sentTexts.length, 4);
-    assert.equal(fakeWx.sentTexts[3].text, '一切正常，ops 仍在运行中');
+    assert.equal(fakeWx.sentTexts[3].text, '一切正常，demo 仍在运行中');
   } finally {
     await svc.close();
     rmSync(dir, { recursive: true, force: true });
@@ -4789,8 +4789,8 @@ test('service: Claude Worker gets English standing preferences while agy keeps C
 test('machine-level shared models.json applies across instances, hot-reloads on edit, and preserves explicit overrides', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lightspace-shared-policy-'));
   const userHome = join(dir, 'home');
-  const instA = join(dir, 'feng');
-  const instB = join(dir, 'lvlv');
+  const instA = join(dir, 'alpha');
+  const instB = join(dir, 'beta');
   const stateA = join(instA, 'state');
   const stateB = join(instB, 'state');
   mkdirSync(stateA, { recursive: true });
@@ -4813,8 +4813,8 @@ test('machine-level shared models.json applies across instances, hot-reloads on 
   stalePolicyB.disabledClients = [];
   stalePolicyB.pools.agy.share = 99;
 
-  writeFileSync(join(instA, 'lightspace.json'), JSON.stringify({ instanceName: 'feng', modelPolicyFile: 'models.json' }, null, 2));
-  writeFileSync(join(instB, 'lightspace.json'), JSON.stringify({ instanceName: 'lvlv', modelPolicyFile: 'models.json' }, null, 2));
+  writeFileSync(join(instA, 'lightspace.json'), JSON.stringify({ instanceName: 'alpha', modelPolicyFile: 'models.json' }, null, 2));
+  writeFileSync(join(instB, 'lightspace.json'), JSON.stringify({ instanceName: 'beta', modelPolicyFile: 'models.json' }, null, 2));
   writeFileSync(join(instA, 'models.json'), JSON.stringify(basePolicy, null, 2));
   writeFileSync(join(instB, 'models.json'), JSON.stringify(stalePolicyB, null, 2));
 
@@ -4882,7 +4882,7 @@ test('machine-level shared models.json applies across instances, hot-reloads on 
     assert.equal(resolveModelPolicyPath({ modelPolicyFile: 'shared' }, envB), sharedPath);
 
     writeFileSync(join(instB, 'lightspace.json'), JSON.stringify({
-      instanceName: 'lvlv',
+      instanceName: 'beta',
       modelPolicyFile: 'shared',
       modelPolicy: { disabledClients: ['pi'] },
     }, null, 2));

@@ -375,7 +375,7 @@ function makeUpdateHarness({
   };
 }
 
-function makeCompletedScreen(promptText, replyText = '已完成草的3D模型设计') {
+function makeCompletedScreen(promptText, replyText = '已完成示例模型 A设计') {
   return [
     '  >_ OpenAI Codex (v0.180.0)',
     `› ${promptText}`,
@@ -398,8 +398,8 @@ test('worker-manager: auto-update closes stuck menu window, updates once, relaun
   const harness = makeUpdateHarness({
     projects: [
       { id: 'busy-proj', cwd: '/code/busy', client: 'codex', model: 'gpt-6.3-astra' },
-      { id: 'grass', cwd: '/code/grass', client: 'codex', model: 'gpt-6.3-astra' },
-      { id: 'tree', cwd: '/code/tree', client: 'codex', model: 'gpt-6.3-astra' },
+      { id: 'demo-a', cwd: '/code/demo-a', client: 'codex', model: 'gpt-6.3-astra' },
+      { id: 'demo-b', cwd: '/code/demo-b', client: 'codex', model: 'gpt-6.3-astra' },
     ],
     clientUpdatesConfig: {
       codex: { enabled: true, command: 'echo custom-update', timeoutMs: 10000 },
@@ -440,8 +440,8 @@ test('worker-manager: auto-update closes stuck menu window, updates once, relaun
 
     // 2. Simultaneously launch two new codex workers that both hit the update menu
     const [t1, t2] = await Promise.all([
-      harness.wm.send({ project: 'grass', text: '做一个草的3D模型', client: 'codex', model: 'gpt-6.3-astra' }),
-      harness.wm.send({ project: 'tree', text: '做一个树的3D模型', client: 'codex', model: 'gpt-6.3-astra' }),
+      harness.wm.send({ project: 'demo-a', text: '做一个示例模型 A', client: 'codex', model: 'gpt-6.3-astra' }),
+      harness.wm.send({ project: 'demo-b', text: '做一个示例模型 B', client: 'codex', model: 'gpt-6.3-astra' }),
     ]);
 
     await startedPromise;
@@ -463,8 +463,8 @@ test('worker-manager: auto-update closes stuck menu window, updates once, relaun
     assert.equal(execCalls, 1);
     assert.equal(ev1.status, 'succeeded');
     assert.equal(ev2.status, 'succeeded');
-    assert.match(ev1.text, /w-grass 完成/);
-    assert.match(ev2.text, /w-tree 完成/);
+    assert.match(ev1.text, /w-demo-a 完成/);
+    assert.match(ev2.text, /w-demo-b 完成/);
     assert.equal(harness.wm.getTask(t1.taskId).clientUpdate.status, 'succeeded');
     assert.equal(harness.wm.getTask(t2.taskId).clientUpdate.status, 'succeeded');
     assert.ok(
@@ -483,7 +483,7 @@ test('worker-manager: auto-update closes stuck menu window, updates once, relaun
 test('worker-manager: update failure falls back to Escape skip by default, and fails when fallback=fail', async () => {
   // Default fallback: skip
   const skipHarness = makeUpdateHarness({
-    projects: [{ id: 'grass', cwd: '/code/grass', client: 'codex', model: 'gpt-6.3-astra' }],
+    projects: [{ id: 'demo-a', cwd: '/code/demo-a', client: 'codex', model: 'gpt-6.3-astra' }],
     clientUpdatesConfig: {
       codex: { enabled: true, command: 'exit 1', timeoutMs: 5000 },
     },
@@ -498,7 +498,7 @@ test('worker-manager: update failure falls back to Escape skip by default, and f
   });
 
   try {
-    const t = await skipHarness.wm.send({ project: 'grass', text: '测试失败兜底', client: 'codex', model: 'gpt-6.3-astra' });
+    const t = await skipHarness.wm.send({ project: 'demo-a', text: '测试失败兜底', client: 'codex', model: 'gpt-6.3-astra' });
     const ev = await waitFor(() => skipHarness.events.find(e => e.task?.id === t.taskId));
     assert.equal(ev.status, 'succeeded');
     assert.match(ev.text, /跳过更新后任务完成/);
@@ -512,7 +512,7 @@ test('worker-manager: update failure falls back to Escape skip by default, and f
 
   // Explicit fallback: fail
   const failHarness = makeUpdateHarness({
-    projects: [{ id: 'grass', cwd: '/code/grass', client: 'codex', model: 'gpt-6.3-astra' }],
+    projects: [{ id: 'demo-a', cwd: '/code/demo-a', client: 'codex', model: 'gpt-6.3-astra' }],
     clientUpdatesConfig: {
       codex: { enabled: true, command: 'exit 1', timeoutMs: 5000, fallback: 'fail' },
     },
@@ -521,7 +521,7 @@ test('worker-manager: update failure falls back to Escape skip by default, and f
   });
 
   try {
-    const t = await failHarness.wm.send({ project: 'grass', text: '测试失败中止', client: 'codex', model: 'gpt-6.3-astra' });
+    const t = await failHarness.wm.send({ project: 'demo-a', text: '测试失败中止', client: 'codex', model: 'gpt-6.3-astra' });
     const ev = await waitFor(() => failHarness.events.find(e => e.task?.id === t.taskId));
     assert.equal(ev.status, 'failed');
     assert.match(ev.text, /codex 自动更新失败/);
@@ -534,7 +534,7 @@ test('worker-manager: update failure falls back to Escape skip by default, and f
 test('worker-manager: unconfigured updater skips directly without closing window, and post-update menu does not loop', async () => {
   // Unconfigured: does NOT close window, presses Escape directly
   const unconf = makeUpdateHarness({
-    projects: [{ id: 'grass', cwd: '/code/grass', client: 'codex', model: 'gpt-6.3-astra' }],
+    projects: [{ id: 'demo-a', cwd: '/code/demo-a', client: 'codex', model: 'gpt-6.3-astra' }],
     clientUpdatesConfig: {},
     initialScreenFor: () => CODEX_UPDATE_MENU,
     onExecUpdate: async () => { throw new Error('should not execute'); },
@@ -546,7 +546,7 @@ test('worker-manager: unconfigured updater skips directly without closing window
     },
   });
   try {
-    const t = await unconf.wm.send({ project: 'grass', text: '测试未配置跳过', client: 'codex', model: 'gpt-6.3-astra' });
+    const t = await unconf.wm.send({ project: 'demo-a', text: '测试未配置跳过', client: 'codex', model: 'gpt-6.3-astra' });
     const ev = await waitFor(() => unconf.events.find(e => e.task?.id === t.taskId));
     assert.equal(ev.status, 'succeeded');
     assert.equal(unconf.createdWindows.length, 1);
@@ -558,7 +558,7 @@ test('worker-manager: unconfigured updater skips directly without closing window
   // Update reports success but menu still appears on relaunch → skips via Escape instead of infinite loop
   let execCalls = 0;
   const sticky = makeUpdateHarness({
-    projects: [{ id: 'grass', cwd: '/code/grass', client: 'codex', model: 'gpt-6.3-astra' }],
+    projects: [{ id: 'demo-a', cwd: '/code/demo-a', client: 'codex', model: 'gpt-6.3-astra' }],
     clientUpdatesConfig: { codex: { enabled: true, command: 'true' } },
     initialScreenFor: () => CODEX_UPDATE_MENU,
     onExecUpdate: async () => {
@@ -573,7 +573,7 @@ test('worker-manager: unconfigured updater skips directly without closing window
     },
   });
   try {
-    const t = await sticky.wm.send({ project: 'grass', text: '测试防死循环', client: 'codex', model: 'gpt-6.3-astra' });
+    const t = await sticky.wm.send({ project: 'demo-a', text: '测试防死循环', client: 'codex', model: 'gpt-6.3-astra' });
     const ev = await waitFor(() => sticky.events.find(e => e.task?.id === t.taskId));
     assert.equal(ev.status, 'succeeded');
     assert.equal(execCalls, 1);

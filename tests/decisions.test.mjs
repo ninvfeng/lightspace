@@ -96,7 +96,7 @@ test('inferAppliesTo accurately separates router-only, worker-specific, and shar
   assert.equal(inferAppliesTo({ scope: 'global', rule: '已处理的笔记需要补充简短的处理结果 update，并关联对应的 taskId' }), 'router');
   assert.equal(inferAppliesTo({ scope: 'global', rule: '暂停使用模型 pi/sensenova/sensenova-6.8-flash-lite' }), 'router');
   assert.equal(inferAppliesTo({ scope: 'global', rule: 'Worker 执行任务期间的中间进度不用推送打扰用户，等任务全部完成再通知' }), 'router');
-  assert.equal(inferAppliesTo({ scope: 'global', rule: 'Router 的所有定时检查统一使用持久化定时任务系统（hub_schedule），不再使用易失性 schedule 工具' }), 'router');
+  assert.equal(inferAppliesTo({ scope: 'global', rule: 'Router 的所有定时检查统一使用持久化定时任务系统（space_schedule），不再使用易失性 schedule 工具' }), 'router');
   assert.equal(inferAppliesTo({ scope: 'global', rule: '所有开发任务实行双阶段 Review 闭环：先由 Opus 完成开发，再由 agy 做一次 Review' }), 'router');
   assert.equal(inferAppliesTo({ scope: 'global', rule: '暂时禁用 Claude 渠道（claude-opus-5-5），调度器与手工派单均不再调用 claude' }), 'router');
   assert.equal(inferAppliesTo({ scope: 'global', rule: 'Light Space 调用模型尽量都显式传入 model 参数，Router 固定保持 Gemini Neon' }), 'router');
@@ -243,7 +243,7 @@ test('decisions tidy engine: dry-run, safe metadata/dup cleanup, findings withou
     active: [
       { id: 'D001', kind: 'do', scope: 'global', rule: '修改完成后可直接构建、提交并上线', quote: '直接上线', source: 'router', createdAt: nowMs - 20 * dayMs },
       { id: 'D002', kind: 'do', scope: 'global', rule: '修改完成后可直接构建、提交并上线', quote: '重复记录', source: 'router', createdAt: nowMs - 10 * dayMs },
-      { id: 'D003', kind: 'do', scope: 'global', rule: 'Worker 优先使用 Claude Opus 5.5 处理任务，自建 sub2api 仅保留启用 gpt-6.3-astra', quote: '', source: 'router', createdAt: nowMs - 5 * dayMs },
+      { id: 'D003', kind: 'do', scope: 'global', rule: 'Worker 优先使用 Claude Opus 5.5 处理任务，自建中转 仅保留启用 gpt-6.3-astra', quote: '', source: 'router', createdAt: nowMs - 5 * dayMs },
       { id: 'D004', kind: 'dont', scope: 'global', rule: '暂时禁用 Claude 渠道（claude-opus-5-5），调度器不再调用 claude，待用户通知恢复', quote: '', source: 'router', createdAt: nowMs - 20 * dayMs },
       { id: 'D005', kind: 'do', scope: 'dailybrief', rule: '示例晨报首页默认展示 HTML 详情与往期索引', quote: '', source: 'router', createdAt: nowMs - 15 * dayMs },
       { id: 'D006', kind: 'do', scope: 'dailybrief', rule: '每日早报品牌名统一由「示例晨报」更名为「示例早报」', quote: '', source: 'router', createdAt: nowMs - 8 * dayMs },

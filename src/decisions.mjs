@@ -145,7 +145,7 @@ const ROUTER_ONLY_UNIVERSAL_PATTERNS = [
   // 笔记工作流（Worker 无 space_note 工具）
   /((?:已处理|处理过)的?笔记.{0,20}(?:update|处理结果|taskId)|space_note|笔记模式)/i,
   // Router 定时任务/检查策略
-  /(Router\s*的?.{0,16}(?:定时|检查|提醒|schedule)|持久化定时任务|(?:hub_schedule|space_schedule)|易失性.{0,10}schedule)/i,
+  /(Router\s*的?.{0,16}(?:定时|检查|提醒|schedule)|持久化定时任务|(?:\w+_schedule)|易失性.{0,10}schedule)/i,
   // 通知频率 / 微信打扰控制
   /((?:中间进度|执行任务期间).{0,24}(?:不用|不要|不)(?:推送|通知|打扰)|全部完成.{0,18}(?:再通知|后通知))/i,
   // 多阶段 Router 编排 / Review 闭环
@@ -153,7 +153,7 @@ const ROUTER_ONLY_UNIVERSAL_PATTERNS = [
 ];
 
 const ROUTER_SCHEDULING_PATTERNS = [
-  /(暂停|禁用|停用|启用|恢复|不再调用|disable).{0,24}(模型|渠道|claude|opus|sonnet|gpt|astra|codex|codebuddy|minimax|opencode|sensenova|sub2api|glm|hy4std)/i,
+  /(暂停|禁用|停用|启用|恢复|不再调用|disable).{0,24}(模型|渠道|claude|opus|sonnet|gpt|astra|codex|codebuddy|minimax|opencode|sensenova|[\w-]*2api|中转|glm|hy\d\w*)/i,
   /(worker|派单|调度器?).{0,20}(优先使用|不再调用|不要切换|切换|限额|额度刷新|模型)/i,
   /(models\.json|显式传入\s*model|Router\s*固定|5\s*小时限额|手工派单|动态调度|额度用完.{0,16}等待)/i,
 ];
@@ -187,14 +187,14 @@ const DOMAIN_TOPICS = [
   { tag: 'web', narrow: true, re: /(网页版|网页|首页|详情页|往期|索引|archive|html|前端|页面|按钮|弹窗|组件|ui\b|css\b|域名)/i },
   { tag: 'poster', narrow: true, re: /(海报|长图|二维码|渲染|配图|首图|竖屏|图片)/i },
   { tag: 'news', narrow: true, re: /(早报|晨报|新闻|信源|热搜|海选|终选|权重|去重|榜单|少数派|hacker\s*news|时事|灾害|出稿)/i },
-  { tag: 'firmware', narrow: true, re: /(固件|续航|sleep|wi-fi|wifi|电量|外设|esp|嵌入式|note4)/i },
+  { tag: 'firmware', narrow: true, re: /(固件|续航|sleep|wi-fi|wifi|电量|外设|esp|嵌入式|墨水屏)/i },
   { tag: 'plugin', narrow: true, re: /(插件|plugin|运维插件)/i },
   { tag: 'prompt', narrow: true, re: /(提示词|prompt)/i },
   { tag: 'security', narrow: false, re: /(密钥|秘钥|token|凭据|密码|权限|安全|付费|第三方服务|\.env)/i },
   { tag: 'git', narrow: false, re: /(提交|commit|push|合并分支|发版|\bpr\b)/i },
   { tag: 'scheduling', narrow: false, re: /(模型|渠道|调度|限额|额度|派单|review\s*闭环|models\.json)/i },
   { tag: 'notes', narrow: false, re: /(笔记|space_note|update|taskid)/i },
-  { tag: 'cron', narrow: false, re: /(定时|cron|schedule|hub_schedule|space_schedule|延迟提醒)/i },
+  { tag: 'cron', narrow: false, re: /(定时|cron|schedule|\w+_schedule|延迟提醒)/i },
 ];
 
 const NARROW_TOPIC_SET = new Set(DOMAIN_TOPICS.filter(t => t.narrow).map(t => t.tag));
@@ -534,7 +534,7 @@ const CHANNEL_ENTITIES = [
   { id: 'claude-opus', re: /(claude-opus|opus\s*[\d.]+|claude\s*渠道|不再调用\s*claude|claude\/)/i },
   { id: 'claude-sonnet', re: /(claude-sonnet|sonnet\s*[\d.]+|claude\s*渠道|不再调用\s*claude)/i },
   { id: 'astra', re: /(gpt-6\.3-astra|\bastra\b)/i },
-  { id: 'codebuddy', re: /(codebuddy|minimax-m4|hy4std)/i },
+  { id: 'codebuddy', re: /(codebuddy|minimax-m4|hy\d\w*)/i },
   { id: 'opencode', re: /(opencode|kimi-k)/i },
   { id: 'sensenova', re: /(sensenova)/i },
   { id: 'codex', re: /(\bcodex\b)/i },

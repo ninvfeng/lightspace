@@ -279,7 +279,7 @@ test('scheduler prevents reentrancy, deduplicates same cron minute, and supports
     name: '慢任务防重入',
     cron: '0 8 * * *',
     timezone: 'Asia/Shanghai',
-    action: { type: 'worker', project: 'dailynews', text: '检查构建' },
+    action: { type: 'worker', project: 'demo', text: '检查构建' },
   });
 
   // Trigger at 07:00:05+08:00 and again at 07:00:40+08:00 -> should fire only once
@@ -340,7 +340,7 @@ test('MCP space_schedule is exposed only to router and delegates to service RPC'
 
 test('schedule tab renders and selects full-height entries on wide and narrow terminals', () => {
   const at = Date.parse('2026-12-02T23:00:00Z');
-  const schedule = { id: 'S001', name: '轻兔晨报', enabled: true, cron: '0 7 * * *', timezone: 'Asia/Shanghai',
+  const schedule = { id: 'S001', name: '示例晨报', enabled: true, cron: '0 7 * * *', timezone: 'Asia/Shanghai',
     action: { type: 'weixin_image', url: 'https://test.invalid/today.png' }, nextRunAt: at,
     lastRunAt: at - 86400000, lastStatus: 'succeeded', lastResult: '已发送' };
   const state = { status: { schedules: [schedule] }, focus: 'schedules', scheduleIdx: 0 };
@@ -359,7 +359,7 @@ test('schedule tab renders and selects full-height entries on wide and narrow te
     assert.equal(lines.length, dims.rows);
     assert.ok(lines.every(line => displayWidth(line) <= cols));
     const frame = stripAnsi(lines.join('\n'));
-    for (const text of ['定时任务', 'S001', '启用', '轻兔', '0 7 * * *', '微信图片', '下次', '12-03 07:00', '上次', '成功', '启停']) assert.ok(frame.includes(text), text);
+    for (const text of ['定时任务', 'S001', '启用', '示例', '0 7 * * *', '微信图片', '下次', '12-03 07:00', '上次', '成功', '启停']) assert.ok(frame.includes(text), text);
     if (cols >= 38) assert.match(frame, /Asia\/Shanghai/);
   }
   const overlay = buildScheduleDetail({ ...schedule, name: '名称\u001b\n', enabled: false, lastStatus: 'failed', lastError: '测试失败',

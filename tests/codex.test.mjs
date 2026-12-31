@@ -115,11 +115,11 @@ test('codex-hook: Router SessionStart/UserPromptSubmit/Stop and Worker Stop with
   assert.deepEqual(calls, []);
 });
 
-test('runtime: ensureCodexHooksConfig upserts idempotently and preserves existing herdr hooks', () => {
+test('runtime: ensureCodexHooksConfig upserts idempotently and preserves existing third-party hooks', () => {
   const hooksFile = join(tmpRoot, 'codex-hooks.json');
   writeFileSync(hooksFile, JSON.stringify({
     hooks: {
-      SessionStart: [{ hooks: [{ type: 'command', command: "bash '/root/.codex/herdr-agent-state.sh' session", timeout: 10 }] }],
+      SessionStart: [{ hooks: [{ type: 'command', command: "bash '/home/user/.codex/custom-hook.sh' session", timeout: 10 }] }],
     },
   }, null, 2));
 
@@ -128,7 +128,7 @@ test('runtime: ensureCodexHooksConfig upserts idempotently and preserves existin
 
   const saved = JSON.parse(readFileSync(hooksFile, 'utf8'));
   assert.equal(saved.hooks.SessionStart.length, 2);
-  assert.match(saved.hooks.SessionStart[0].hooks[0].command, /herdr-agent-state\.sh/);
+  assert.match(saved.hooks.SessionStart[0].hooks[0].command, /custom-hook\.sh/);
   assert.match(saved.hooks.SessionStart[1].hooks[0].command, /codex-hook\.mjs/);
   assert.equal(saved.hooks.UserPromptSubmit.length, 1);
   assert.equal(saved.hooks.Stop.length, 1);
@@ -137,13 +137,13 @@ test('runtime: ensureCodexHooksConfig upserts idempotently and preserves existin
 test('tmux & router-context: Codex TUI prompt box, idle/ready detection and compactPromptIdle', () => {
   const codexIdle = [
     '  >_ OpenAI Codex (v0.179.0)',
-    '     /data/docker',
+    '     /workspace',
     '  permissions: YOLO mode',
     '',
     '────────────────────────────────────────────────────',
     '› Ask Codex to do anything',
     '────────────────────────────────────────────────────',
-    '  GPT-6.3-Astra medium · /data/docker',
+    '  GPT-6.3-Astra medium · /workspace',
     '  ← for agents · ? for shortcuts',
   ].join('\n');
 
@@ -177,7 +177,7 @@ test('tmux: sendText with bracketedPaste uses set-buffer + paste-buffer -p -d be
 
 const CODEX_SKELETON = [
   '  >_ OpenAI Codex (v0.179.0)',
-  '     /data/docker/aisite/prompt',
+  '     /workspace/demo-app',
   '               ⢀⣀⣀⣀⣀',
   '            ⣠⣴⣾⣿⣿⣿⣿⣿⣿⣷⣦',
   '────────────────────────────────────────────────────',
@@ -188,7 +188,7 @@ const CODEX_SKELETON = [
 
 const CODEX_TRUST_PROMPT = [
   '  Folder access',
-  '  /data/docker/aisite/prompt',
+  '  /workspace/demo-app',
   '',
   '  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Continue',
   '  only if you trust these files. Your trust decision will be saved.',
@@ -201,14 +201,14 @@ const CODEX_TRUST_PROMPT = [
 
 const CODEX_READY = [
   '  >_ OpenAI Codex (v0.179.0)',
-  '     /data/docker/aisite/prompt',
+  '     /workspace/demo-app',
   '  permissions: YOLO mode',
   '               ⢀⣀⣀⣀⣀',
   '            ⣠⣴⣾⣿⣿⣿⣿⣿⣿⣷⣦',
   '────────────────────────────────────────────────────',
   '› Ask Codex to do anything',
   '────────────────────────────────────────────────────',
-  '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+  '  GPT-6.3-Astra medium · /workspace/demo-app',
   '  ← for agents · ? for shortcuts                                  ⚠ 2 warnings · f2 to view',
 ].join('\n');
 
@@ -265,11 +265,11 @@ test('tmux: Codex v0.179 pre-init skeleton is rejected until Folder access trust
 });
 
 test('worker-manager helpers: filter Codex startup banner, detect prompt echo, and detect multi-line unsubmitted draft', () => {
-  const prompt = '帮我研究一下这篇公众号文章：https://mp.weixin.qq.com/s/test\n\n并新增一条提示词';
+  const prompt = '帮我研究一下这篇公众号文章：https://mp.weixin.qq.com/s/test\n\n并新增一条记录';
 
   // Diff between skeleton and ready banner contains zero meaningful reply content
   const bannerOnly = extractFallbackReplyDetails(CODEX_SKELETON, CODEX_READY, prompt, {
-    cwd: '/data/docker/aisite/prompt',
+    cwd: '/workspace/demo-app',
   });
   assert.equal(bannerOnly.hasContent, false);
   assert.equal(hasSubmittedPromptEcho(CODEX_SKELETON, CODEX_READY, prompt, 'codex'), false);
@@ -278,13 +278,13 @@ test('worker-manager helpers: filter Codex startup banner, detect prompt echo, a
   // Multi-line pasted draft still sitting inside prompt box (shortcuts hint hidden)
   const multiLineDraft = [
     '  >_ OpenAI Codex (v0.179.0)',
-    '     /data/docker/aisite/prompt',
+    '     /workspace/demo-app',
     '  permissions: YOLO mode',
     '────────────────────────────────────────────────────',
     '› 帮我研究一下这篇公众号文章：https://mp.weixin.qq.com/s/test',
-    '  并新增一条提示词',
+    '  并新增一条记录',
     '────────────────────────────────────────────────────',
-    '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+    '  GPT-6.3-Astra medium · /workspace/demo-app',
   ].join('\n');
   assert.equal(hasUnsubmittedDraft(multiLineDraft, 'codex', prompt), true);
   assert.equal(hasSubmittedPromptEcho(CODEX_READY, multiLineDraft, prompt, 'codex'), false);
@@ -301,7 +301,7 @@ test('worker-manager helpers: filter Codex startup banner, detect prompt echo, a
     '────────────────────────────────────────────────────',
     '› Ask Codex to do anything',
     '────────────────────────────────────────────────────',
-    '  GPT-6.3-Astra default · /data/docker/aisite/prompt',
+    '  GPT-6.3-Astra default · /workspace/demo-app',
     '  ← for agents · ? for shortcuts',
   ].join('\n');
   assert.equal(isBusyScreen(queuedScreen), true);
@@ -310,22 +310,22 @@ test('worker-manager helpers: filter Codex startup banner, detect prompt echo, a
   // Submitted prompt echoed above prompt box + reply
   const completedScreen = [
     '  >_ OpenAI Codex (v0.179.0)',
-    '     /data/docker/aisite/prompt',
+    '     /workspace/demo-app',
     '  permissions: YOLO mode',
     '› 帮我研究一下这篇公众号文章：https://mp.weixin.qq.com/s/test',
-    '• 已新增提示词并上线：https://prompt.example/1',
+    '• 已新增记录并上线：https://demo.example/1',
     '────────────────────────────────────────────────────',
     '› Ask Codex to do anything',
     '────────────────────────────────────────────────────',
-    '  GPT-6.3-Astra medium · /data/docker/aisite/prompt · 帮我研究一下这篇公众号文章…',
+    '  GPT-6.3-Astra medium · /workspace/demo-app · 帮我研究一下这篇公众号文章…',
     '  ← for agents · ? for shortcuts',
   ].join('\n');
   assert.equal(hasSubmittedPromptEcho(CODEX_READY, completedScreen, prompt, 'codex'), true);
   const reply = extractFallbackReplyDetails(CODEX_READY, completedScreen, prompt, {
-    cwd: '/data/docker/aisite/prompt',
+    cwd: '/workspace/demo-app',
   });
   assert.equal(reply.hasContent, true);
-  assert.match(reply.text, /已新增提示词并上线/);
+  assert.match(reply.text, /已新增记录并上线/);
   assert.doesNotMatch(reply.text, /permissions: YOLO mode|GPT-6\.3-Astra/);
 });
 
@@ -421,7 +421,7 @@ function makeCodexWorkerHarness({ onSendText, onSendKey, initialScreen = CODEX_R
     getConfig: () => ({
       tmuxSession: 'ls-codex-test',
       maxWorkers: 2,
-      projects: [{ id: 'prompt', cwd: '/data/docker/aisite/prompt', client: 'codex', model: 'gpt-6.3-astra' }],
+      projects: [{ id: 'demo', cwd: '/workspace/demo-app', client: 'codex', model: 'gpt-6.3-astra' }],
       modelPolicy: { disabledClients: [] },
     }),
     onWorkerReply: ev => events.push(ev),
@@ -442,7 +442,7 @@ function makeCodexWorkerHarness({ onSendText, onSendKey, initialScreen = CODEX_R
 }
 
 test('worker-manager: swallowed Codex cold-start send retries instead of falsely succeeding on startup banner', async () => {
-  const promptText = '研究文章并新增一条高质量提示词';
+  const promptText = '研究文章并新增一条示例记录';
   const harness = makeCodexWorkerHarness({
     onSendText(win, _text, _opts, count) {
       if (count === 1) {
@@ -458,17 +458,17 @@ test('worker-manager: swallowed Codex cold-start send retries instead of falsely
         '────────────────────────────────────────────────────',
         '› Ask Codex to do anything',
         '────────────────────────────────────────────────────',
-        '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+        '  GPT-6.3-Astra medium · /workspace/demo-app',
       ].join('\n');
       setTimeout(() => {
         win.screen = [
           '  >_ OpenAI Codex (v0.179.0)',
           `› ${promptText}`,
-          '• 已完成提示词新增并发布上线',
+          '• 已完成记录新增并发布上线',
           '────────────────────────────────────────────────────',
           '› Ask Codex to do anything',
           '────────────────────────────────────────────────────',
-          '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+          '  GPT-6.3-Astra medium · /workspace/demo-app',
           '  ← for agents · ? for shortcuts',
         ].join('\n');
       }, 35);
@@ -476,10 +476,10 @@ test('worker-manager: swallowed Codex cold-start send retries instead of falsely
   });
 
   try {
-    const res = await harness.wm.send({ project: 'prompt', text: promptText, client: 'codex', model: 'gpt-6.3-astra' });
+    const res = await harness.wm.send({ project: 'demo', text: promptText, client: 'codex', model: 'gpt-6.3-astra' });
     const done = await waitFor(() => harness.events.find(e => e.task?.id === res.taskId));
     assert.equal(done.status, 'succeeded');
-    assert.match(done.text, /已完成提示词新增并发布上线/);
+    assert.match(done.text, /已完成记录新增并发布上线/);
     assert.doesNotMatch(done.text, /permissions: YOLO mode/);
     const win = [...harness.windows.values()][0];
     assert.equal(win.sendCount, 2);
@@ -497,7 +497,7 @@ test('worker-manager: permanently swallowed Codex input fails cleanly instead of
   });
 
   try {
-    const res = await harness.wm.send({ project: 'prompt', text: '测试吞输入兜底', client: 'codex', model: 'gpt-6.3-astra' });
+    const res = await harness.wm.send({ project: 'demo', text: '测试吞输入兜底', client: 'codex', model: 'gpt-6.3-astra' });
     const done = await waitFor(() => harness.events.find(e => e.task?.id === res.taskId));
     assert.equal(done.status, 'failed');
     assert.match(done.text, /未检测到任务开始执行|避免误判成功/);
@@ -515,13 +515,13 @@ test('worker-manager: unsubmitted draft stuck in Codex prompt box triggers Enter
       // Paste landed inside prompt box, Enter was swallowed
       win.screen = [
         '  >_ OpenAI Codex (v0.179.0)',
-        '     /data/docker/aisite/prompt',
+        '     /workspace/demo-app',
         '  permissions: YOLO mode',
         '────────────────────────────────────────────────────',
         '› 帮我检查一下 9:16 分享卡片排版',
         '  并提交上线',
         '────────────────────────────────────────────────────',
-        '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+        '  GPT-6.3-Astra medium · /workspace/demo-app',
       ].join('\n');
     },
     onSendKey(win, key) {
@@ -533,7 +533,7 @@ test('worker-manager: unsubmitted draft stuck in Codex prompt box triggers Enter
           '────────────────────────────────────────────────────',
           '› Ask Codex to do anything',
           '────────────────────────────────────────────────────',
-          '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+          '  GPT-6.3-Astra medium · /workspace/demo-app',
         ].join('\n');
         setTimeout(() => {
           win.screen = [
@@ -543,7 +543,7 @@ test('worker-manager: unsubmitted draft stuck in Codex prompt box triggers Enter
             '────────────────────────────────────────────────────',
             '› Ask Codex to do anything',
             '────────────────────────────────────────────────────',
-            '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+            '  GPT-6.3-Astra medium · /workspace/demo-app',
             '  ← for agents · ? for shortcuts',
           ].join('\n');
         }, 35);
@@ -552,7 +552,7 @@ test('worker-manager: unsubmitted draft stuck in Codex prompt box triggers Enter
   });
 
   try {
-    const res = await harness.wm.send({ project: 'prompt', text: promptText, client: 'codex', model: 'gpt-6.3-astra' });
+    const res = await harness.wm.send({ project: 'demo', text: promptText, client: 'codex', model: 'gpt-6.3-astra' });
     const done = await waitFor(() => harness.events.find(e => e.task?.id === res.taskId));
     assert.equal(done.status, 'succeeded');
     assert.match(done.text, /排版已确认并提交上线/);
@@ -583,19 +583,19 @@ test('worker-manager: failed waitUntilReady marks worker unready so next task cr
         '────────────────────────────────────────────────────',
         '› Ask Codex to do anything',
         '────────────────────────────────────────────────────',
-        '  GPT-6.3-Astra medium · /data/docker/aisite/prompt',
+        '  GPT-6.3-Astra medium · /workspace/demo-app',
         '  ← for agents · ? for shortcuts',
       ].join('\n');
     },
   });
 
   try {
-    const t1 = await harness.wm.send({ project: 'prompt', text: '第一次任务', client: 'codex', model: 'gpt-6.3-astra' });
+    const t1 = await harness.wm.send({ project: 'demo', text: '第一次任务', client: 'codex', model: 'gpt-6.3-astra' });
     const ev1 = await waitFor(() => harness.events.find(e => e.task?.id === t1.taskId));
     assert.equal(ev1.status, 'failed');
     assert.equal(createdCount, 1);
 
-    const t2 = await harness.wm.send({ project: 'prompt', text: '第二次任务', client: 'codex', model: 'gpt-6.3-astra' });
+    const t2 = await harness.wm.send({ project: 'demo', text: '第二次任务', client: 'codex', model: 'gpt-6.3-astra' });
     const ev2 = await waitFor(() => harness.events.find(e => e.task?.id === t2.taskId));
     assert.equal(ev2.status, 'succeeded');
     assert.equal(createdCount, 2);
