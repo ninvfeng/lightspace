@@ -1,12 +1,25 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { atomicWriteFileSync, cleanEnv, DEFAULT_NO_PROXY, ensureCodexHooksConfig, mergeNoProxy, paths, privateDir, uid } from './runtime.mjs';
+import {
+  atomicWriteFileSync,
+  cleanEnv,
+  DEFAULT_NO_PROXY,
+  ensureCodexHooksConfig,
+  mergeNoProxy,
+  paths,
+  privateDir,
+  resolveWorkerIdleTimeoutMs,
+  uid,
+} from './runtime.mjs';
 import { requireClientAdapter } from './clients.mjs';
 import { createModelScheduler, detectRateLimitError } from './model-scheduler.mjs';
+import { createClientUpdateManager } from './client-updates.mjs';
 import { CORRECTION_WINDOW_MS } from './events.mjs';
 import {
+  dismissAgyAgentView,
   dismissFeedbackPrompt,
   getPromptBoxInfo,
   hasUnsubmittedDraft,
+  isAgyAgentView,
   isBusyScreen,
   isFeedbackPrompt,
   isIdleScreen,
@@ -18,7 +31,19 @@ import {
 
 const NATIVE_SOURCES = { agy: 'agy-hook', pi: 'pi-ext', claude: 'claude-hook', codex: 'codex-hook' };
 const TURN_HISTORY_LIMIT = 256;
+const TERMINAL_TASK_STATES = new Set(['succeeded', 'failed', 'cancelled']);
+const DEFAULT_IDLE_CHECK_INTERVAL_MS = 60_000;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*m/g;
+
+function formatIdleDuration(ms) {
+  const totalSec = Math.max(0, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) return mins > 0 ? `${hours}小时${mins}分钟` : `${hours}小时`;
+  return secs > 0 ? `${mins}分钟${secs}秒` : `${mins}分钟`;
+}
 const CODEX_BANNER_LINE_RE = /^(?:>_\s*OpenAI Codex\b|permissions:\s+\S|←\s*for agents\b|⚠\s*\d+\s*warnings?\b|To get started, describe a task\b|\/(?:init|status|permissions|model|review)\s+-\s+)/i;
 const CODEX_MODEL_FOOTER_RE = /^(?:GPT|o[134]|codex|claude|gemini)\S*(?:\s+\S+){0,3}\s*·\s*(?:\/|~|[A-Za-z]:\\|\d+%\s*(?:left|context)\b)/i;
 const BRAILLE_ART_ONLY_RE = /^[⠀-⣿\s]+$/;
@@ -42,13 +67,23 @@ export function buildWorkerLaunch(client, cwd, model, proxy, envExtra, noProxy) 
 }
 
 function buildSendOpts(client, payload, humanPacing) {
+  const len = String(payload || '').length;
   if (client === 'codex') {
-    const sizeBoost = Math.min(280, Math.floor(String(payload || '').length / 20));
+    const sizeBoost = Math.min(280, Math.floor(len / 20));
     return {
       submit: true,
       bracketedPaste: true,
       submitDelayMs: humanPacing ? 220 + sizeBoost : 220,
       jitterMs: humanPacing ? 180 : 0,
+    };
+  }
+  if (client === 'agy') {
+    const sizeBoost = Math.min(440, Math.floor(len / 40));
+    return {
+      submit: true,
+      bracketedPaste: true,
+      submitDelayMs: 60 + sizeBoost,
+      jitterMs: humanPacing ? 120 : 0,
     };
   }
   return {
@@ -127,12 +162,16 @@ export function createWorkerManager(options = {}) {
   const onRuntimeChange = options.onRuntimeChange || (() => {});
   const log = options.log || (() => {});
   const scheduler = options.scheduler || createModelScheduler({ getConfig, log });
+  const clientUpdates = options.clientUpdates || createClientUpdateManager({ getConfig, log, stateFile: null });
   const eventLog = options.eventLog || { append: () => {} };
   const getDecisionsPrompt = options.getDecisionsPrompt || (() => ({ rev: 0, text: '' }));
+  const isProtectedWindow = options.isProtectedWindow || (() => false);
+  const nowFn = options.now || Date.now;
   const configureCodex = options.configureCodex !== false;
   let codexHooksEnsured = false;
   const recordEvent = (type, data) => { try { eventLog.append(type, data); } catch {} };
   const p = paths();
+  const getIdleTimeoutMs = () => resolveWorkerIdleTimeoutMs(getConfig()?.workerIdleTimeoutMs);
 
   let tasks = [];
   let nextTaskSeq = 1;
@@ -147,12 +186,15 @@ export function createWorkerManager(options = {}) {
     return `T${String(num).padStart(3, '0')}`;
   }
 
-  // projectId -> { project, windowId, target, client, model, taskId, busy, dispatchedAt, sawBusy, idleSince, preScreen }
+  // projectId -> { project, windowId, target, client, model, taskId, busy, starting, updating, idleStartAt, idleClosing, dispatchedAt, sawBusy, idleSince, preScreen }
   const workers = new Map();
   let scheduling = false;
   let closed = false;
   let watchTimer = null;
   let polling = false;
+  let idleTimer = null;
+  let idleTimerIntervalMs = 0;
+  let idleChecking = false;
 
   function persistTasks() {
     try {
@@ -219,6 +261,174 @@ export function createWorkerManager(options = {}) {
     }
   }
 
+  function hasPendingTaskForProject(projectId) {
+    return tasks.some(t => t.project === projectId && !TERMINAL_TASK_STATES.has(t.state));
+  }
+
+  function isProtectedWorkerWindow(worker) {
+    if (!worker) return true;
+    const cfg = getConfig();
+    const routerWin = cfg?.router?.windowName || 'router';
+    const panelWin = cfg?.panel?.windowName || 'panel';
+    const name = worker.windowName || '';
+    if (name && (name === routerWin || name === panelWin)) return true;
+    if (worker.windowId && isProtectedWindow(worker.windowId)) return true;
+    if (worker.target && isProtectedWindow(worker.target)) return true;
+    return false;
+  }
+
+  function isWorkerEligibleForIdleClose(projectId, worker, currentNow = nowFn()) {
+    if (closed) return false;
+    const timeoutMs = getIdleTimeoutMs();
+    if (timeoutMs <= 0) return false;
+    if (!worker || workers.get(projectId) !== worker) return false;
+    if (!worker.windowId) return false;
+    if (isProtectedWorkerWindow(worker)) return false;
+    if (worker.busy || worker.taskId || worker.starting || worker.updating || worker.idleClosing) return false;
+    if (clientUpdates.isUpdating?.(worker.client)) return false;
+    if (hasPendingTaskForProject(projectId)) return false;
+    if (!worker.idleStartAt || worker.idleStartAt <= 0) return false;
+    return currentNow - worker.idleStartAt >= timeoutMs;
+  }
+
+  function hasAnyIdleWorker() {
+    for (const w of workers.values()) {
+      if (w && !w.busy && !w.idleClosing && w.windowId && w.idleStartAt > 0) return true;
+    }
+    return false;
+  }
+
+  function stopIdleTimer() {
+    if (idleTimer) {
+      clearInterval(idleTimer);
+      idleTimer = null;
+      idleTimerIntervalMs = 0;
+    }
+  }
+
+  function resolveIdleCheckIntervalMs(timeoutMs) {
+    if (options.idleCheckIntervalMs !== undefined) {
+      const explicit = Number(options.idleCheckIntervalMs);
+      if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
+    }
+    return Math.min(DEFAULT_IDLE_CHECK_INTERVAL_MS, Math.max(1000, Math.floor(timeoutMs / 4)));
+  }
+
+  function syncIdleTimer() {
+    const timeoutMs = getIdleTimeoutMs();
+    if (closed || timeoutMs <= 0 || !hasAnyIdleWorker()) {
+      stopIdleTimer();
+      return;
+    }
+    const desiredInterval = resolveIdleCheckIntervalMs(timeoutMs);
+    if (idleTimer && idleTimerIntervalMs === desiredInterval) return;
+    stopIdleTimer();
+    idleTimerIntervalMs = desiredInterval;
+    idleTimer = setInterval(() => {
+      void checkIdleWorkers();
+    }, desiredInterval);
+    idleTimer.unref?.();
+  }
+
+  async function closeWorkerEntry(id, worker, { expectedOnly = false, reason = 'close', logMessage = null } = {}) {
+    if (!worker) {
+      workers.delete(id);
+      stopWatcherIfIdle();
+      syncIdleTimer();
+      onRuntimeChange();
+      void schedule();
+      return { ok: true, project: id, closed: true };
+    }
+    if (expectedOnly && (workers.get(id) !== worker || isProtectedWorkerWindow(worker))) {
+      return { ok: false, project: id, closed: false, skipped: true };
+    }
+    const windowId = worker.windowId;
+    if (expectedOnly) {
+      // Remove from map BEFORE awaiting killWindow so any concurrent send/runTask
+      // spawns a fresh tmux window instead of reusing one being torn down.
+      worker.idleClosing = true;
+      workers.delete(id);
+      onRuntimeChange();
+    }
+    if (windowId && (!expectedOnly || !isProtectedWorkerWindow(worker))) {
+      await tmux.killWindow(windowId).catch(() => {});
+    }
+    if (!expectedOnly) {
+      const task = worker?.taskId ? tasks.find(t => t.id === worker.taskId) : null;
+      if (task && task.state === 'running') {
+        task.state = 'cancelled';
+        task.summary = 'Worker 窗口已关闭';
+        task.finishedAt = Date.now();
+        persistTasks();
+        recordEvent('task.finished', { taskId: task.id, project: task.project, state: 'cancelled', source: reason });
+      }
+      workers.delete(id);
+    }
+    stopWatcherIfIdle();
+    syncIdleTimer();
+    onRuntimeChange();
+    if (logMessage) log(logMessage);
+    void schedule();
+    return { ok: true, project: id, closed: true };
+  }
+
+  async function checkIdleWorkers() {
+    if (closed || idleChecking) return [];
+    if (getIdleTimeoutMs() <= 0) {
+      stopIdleTimer();
+      return [];
+    }
+    idleChecking = true;
+    const closedProjects = [];
+    try {
+      const snapshot = [...workers.entries()];
+      for (const [projectId, worker] of snapshot) {
+        if (closed) break;
+        const currentNow = nowFn();
+        // Second-check right before closing so queued/running/starting/updating tasks never race.
+        if (!isWorkerEligibleForIdleClose(projectId, worker, currentNow)) continue;
+        const idleMs = Math.max(0, currentNow - worker.idleStartAt);
+        const windowName = worker.windowName || `w-${projectId}`.slice(0, 32);
+        const res = await closeWorkerEntry(projectId, worker, {
+          expectedOnly: true,
+          reason: 'idle-timeout',
+          logMessage: `自动关闭空闲 Worker ${windowName}（项目 ${projectId}，已空闲 ${formatIdleDuration(idleMs)}）`,
+        });
+        if (res.closed) closedProjects.push(projectId);
+      }
+    } catch (err) {
+      log(`检查空闲 Worker 失败：${err.message}`);
+    } finally {
+      idleChecking = false;
+      syncIdleTimer();
+    }
+    return closedProjects;
+  }
+
+  function resolveAdoptedIdleStartAt(project, entry, currentNow) {
+    if (hasPendingTaskForProject(project)) return 0;
+    const timeoutMs = getIdleTimeoutMs();
+    const savedIdleAt = Number(entry.idleStartAt);
+    if (Number.isFinite(savedIdleAt) && savedIdleAt > 0) {
+      return Math.min(savedIdleAt, currentNow);
+    }
+    let lastFinishedAt = Number(entry.lastCompletion?.finishedAt) || 0;
+    if (!lastFinishedAt) {
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        const t = tasks[i];
+        if (t?.project === project && Number(t.finishedAt) > lastFinishedAt) {
+          lastFinishedAt = Number(t.finishedAt);
+        }
+      }
+    }
+    if (lastFinishedAt > 0 && lastFinishedAt <= currentNow) {
+      if (timeoutMs <= 0 || currentNow - lastFinishedAt < timeoutMs) {
+        return lastFinishedAt;
+      }
+    }
+    return currentNow;
+  }
+
   async function pollBusyWorkers() {
     if (closed) return;
     const now = Date.now();
@@ -279,6 +489,20 @@ export function createWorkerManager(options = {}) {
       if (worker.feedbackState?.attempts) {
         worker.feedbackState.attempts = 0;
         worker.feedbackState.lastSentAt = 0;
+      }
+      if (worker.client === 'agy' && isAgyAgentView(screen)) {
+        const avState = worker.agentViewState || (worker.agentViewState = { attempts: 0, lastSentAt: 0 });
+        const sent = await dismissAgyAgentView(tmux, target, screen, avState, {
+          retryMs: options.feedbackRetryMs ?? 1500,
+        });
+        if (sent) log(`检测到 Worker ${worker.windowName || worker.project} 处于 Agent View 分栏视图，已自动切回聊天视图`);
+        worker.idleSince = 0;
+        worker.idleScreen = '';
+        continue;
+      }
+      if (worker.agentViewState?.attempts) {
+        worker.agentViewState.attempts = 0;
+        worker.agentViewState.lastSentAt = 0;
       }
       if (isBusyScreen(screen)) {
         worker.sawBusy = true;
@@ -469,6 +693,8 @@ export function createWorkerManager(options = {}) {
       (!prev.finishedAt || task.createdAt - prev.finishedAt <= CORRECTION_WINDOW_MS)
       ? prev : null;
     tasks.push(task);
+    if (existing) existing.idleStartAt = 0;
+    syncIdleTimer();
     persistTasks();
     recordEvent('task.created', {
       taskId: task.id,
@@ -538,6 +764,10 @@ export function createWorkerManager(options = {}) {
       model: task.model,
       taskId: null,
       busy: false,
+      starting: false,
+      updating: false,
+      idleStartAt: 0,
+      idleClosing: false,
       dispatchedAt: 0,
       sawBusy: false,
       idleSince: 0,
@@ -545,6 +775,10 @@ export function createWorkerManager(options = {}) {
       preScreen: '',
     };
     worker.busy = true;
+    worker.starting = true;
+    worker.updating = false;
+    worker.idleStartAt = 0;
+    worker.idleClosing = false;
     worker.taskId = task.id;
     worker.cwd = task.cwd;
     worker.windowName = task.windowName;
@@ -558,6 +792,7 @@ export function createWorkerManager(options = {}) {
     worker.idleSince = 0;
     worker.idleScreen = '';
     workers.set(task.project, worker);
+    syncIdleTimer();
 
     task.state = 'running';
     task.startedAt = Date.now();
@@ -583,23 +818,100 @@ export function createWorkerManager(options = {}) {
         worker.lastNativeReplyAt = 0;
         worker.firstSubmittedAt = 0;
         worker.lastCompletion = null;
-        const { cmd, env } = buildWorkerLaunch(task.client, task.cwd, task.model, cfg.proxy, {
-          LIGHTSPACE_ROLE: 'worker',
-          LIGHTSPACE_SOCKET: socketPath,
-          LIGHTSPACE_STATE: p.state,
-          LIGHTSPACE_PROJECT: task.project,
-          LIGHTSPACE_WORKER_SESSION: worker.session,
-        }, cfg.noProxy);
-        const win = await tmux.createWindow(cfg.tmuxSession, task.windowName, task.cwd, cmd, env);
-        worker.windowId = win.windowId;
-        worker.target = win.target;
-        worker.client = task.client;
-        worker.model = task.model;
-        await tmux.waitUntilReady(worker.target, task.client, {
-          timeoutMs: options.startupTimeoutMs ?? 60000,
-          pollMs: options.pollMs ?? 400,
-          fallbackReadyMs: options.fallbackReadyMs ?? 12000,
-        });
+        let updateAttempted = false;
+        let skipLogged = false;
+        for (let launchAttempt = 0; launchAttempt < 2; launchAttempt++) {
+          const { cmd, env } = buildWorkerLaunch(task.client, task.cwd, task.model, cfg.proxy, {
+            LIGHTSPACE_ROLE: 'worker',
+            LIGHTSPACE_SOCKET: socketPath,
+            LIGHTSPACE_STATE: p.state,
+            LIGHTSPACE_PROJECT: task.project,
+            LIGHTSPACE_WORKER_SESSION: worker.session,
+          }, cfg.noProxy);
+          const win = await tmux.createWindow(cfg.tmuxSession, task.windowName, task.cwd, cmd, env);
+          worker.windowId = win.windowId;
+          worker.target = win.target;
+          worker.client = task.client;
+          worker.model = task.model;
+          let detectedUpdate = null;
+          try {
+            await tmux.waitUntilReady(worker.target, task.client, {
+              timeoutMs: options.startupTimeoutMs ?? 60000,
+              pollMs: options.pollMs ?? 400,
+              fallbackReadyMs: options.fallbackReadyMs ?? 12000,
+              onUpdatePrompt: async info => {
+                const updateCfg = clientUpdates.resolveConfig(task.client);
+                if (updateAttempted) {
+                  if (!skipLogged) {
+                    skipLogged = true;
+                    log(`Worker ${task.windowName} (${task.client}) 更新后仍出现更新菜单（${info.summary}），按 Escape 跳过继续执行`);
+                  }
+                  return 'skip';
+                }
+                if (!updateCfg.command || !updateCfg.enabled) {
+                  if (!skipLogged) {
+                    skipLogged = true;
+                    const reason = updateCfg.command ? '已禁用自动更新' : '未配置自定义更新命令';
+                    log(`检测到 ${task.client} 更新提示（${info.summary}），${reason}，按 Escape 跳过继续就绪`);
+                  }
+                  return 'skip';
+                }
+                detectedUpdate = info;
+                return 'abort';
+              },
+            });
+            break;
+          } catch (err) {
+            if (err?.code !== 'CLI_UPDATE_PROMPT' || !detectedUpdate || updateAttempted) throw err;
+            // Close the unready window stuck on the update menu before running the updater.
+            if (worker.windowId) {
+              await tmux.killWindow(worker.windowId).catch(() => {});
+              worker.windowId = null;
+              worker.target = null;
+            }
+            worker.ready = false;
+            if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+
+            updateAttempted = true;
+            skipLogged = false;
+            worker.updating = true;
+            let res;
+            try {
+              res = await clientUpdates.runUpdate(task.client, {
+                trigger: 'auto',
+                fromVersion: detectedUpdate.currentVersion,
+                toVersion: detectedUpdate.latestVersion,
+                project: task.project,
+                taskId: task.id,
+              });
+            } finally {
+              worker.updating = false;
+            }
+            task.clientUpdate = {
+              client: task.client,
+              status: res.ok ? 'succeeded' : 'failed',
+              deduplicated: Boolean(res.deduplicated),
+              fromVersion: detectedUpdate.currentVersion,
+              toVersion: detectedUpdate.latestVersion,
+              durationMs: res.durationMs ?? 0,
+              exitCode: res.exitCode ?? null,
+              ...(res.error ? { error: res.error } : {}),
+            };
+            persistTasks();
+            if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+
+            if (!res.ok) {
+              const updateCfg = clientUpdates.resolveConfig(task.client);
+              if (updateCfg.fallback === 'fail') {
+                throw new Error(`${task.client} 自动更新失败：${res.error || `exit ${res.exitCode}`}`);
+              }
+              log(`${task.client} 自动更新失败（${res.error || `exit ${res.exitCode}`}），重新拉起 Worker 并按 Escape 跳过更新菜单继续执行任务 ${task.id}`);
+            } else {
+              const dedupNote = res.deduplicated ? '（复用并发更新）' : '';
+              log(`${task.client} 自动更新完成${dedupNote}，重新拉起 Worker ${task.windowName} 续跑任务 ${task.id}`);
+            }
+          }
+        }
         worker.ready = true;
       }
 
@@ -617,6 +929,9 @@ export function createWorkerManager(options = {}) {
         model: task.model,
         excludeKeys: needFreshWindow ? [] : [...worker.injectedDecisionKeys],
       }) || { rev: 0, text: '' };
+      if (Array.isArray(decisions.missingSummaryEn) && decisions.missingSummaryEn.length) {
+        log(`Worker ${task.project} (${task.client}) 命中决定 ${decisions.missingSummaryEn.join('/')} 但缺少 summaryEn，已跳过避免混入中文`);
+      }
       const usesTargetedKeys = Array.isArray(decisions.versionKeys);
       const shouldInject = usesTargetedKeys
         ? Boolean(decisions.text)
@@ -667,6 +982,23 @@ export function createWorkerManager(options = {}) {
           dismissState.lastSentAt = 0;
         }
       }
+      if (task.client === 'agy' && isAgyAgentView(worker.preScreen)) {
+        const dismissDeadline = Date.now() + (options.feedbackDismissTimeoutMs ?? 5000);
+        const avState = worker.agentViewState || (worker.agentViewState = { attempts: 0, lastSentAt: 0 });
+        while (Date.now() < dismissDeadline && isAgyAgentView(worker.preScreen)) {
+          const sent = await dismissAgyAgentView(tmux, worker.target, worker.preScreen, avState, {
+            retryMs: options.feedbackRetryMs ?? 800,
+          });
+          if (sent) log(`检测到 Worker ${task.windowName} 处于 Agent View 分栏视图，已自动切回聊天视图`);
+          await new Promise(r => setTimeout(r, Math.min(options.pollMs ?? 200, 200)));
+          if (closed || workers.get(task.project) !== worker || worker.taskId !== task.id) return;
+          worker.preScreen = await tmux.capturePane(worker.target, 80);
+        }
+        if (!isAgyAgentView(worker.preScreen)) {
+          avState.attempts = 0;
+          avState.lastSentAt = 0;
+        }
+      }
       // Set the boundary before sendText: a quick hook may arrive before sendText resolves.
       worker.submittedAt = Date.now();
       worker.firstSubmittedAt ||= worker.submittedAt;
@@ -674,6 +1006,7 @@ export function createWorkerManager(options = {}) {
       await tmux.sendText(worker.target, payload, sendOpts);
       if (worker.taskId !== task.id) return;
       worker.dispatchedAt = Date.now();
+      worker.starting = false;
       ensureWatcher();
       onRuntimeChange();
       log(`已投递消息 ${task.id} 至 Worker ${task.windowName} (${task.client}/${task.model || 'default'}, ${task.routeReason || 'auto'})`);
@@ -684,13 +1017,25 @@ export function createWorkerManager(options = {}) {
       task.summary = `启动或投递 Worker 失败：${err.message}`;
       task.finishedAt = Date.now();
       worker.busy = false;
+      worker.starting = false;
+      worker.updating = false;
       worker.taskId = null;
       worker.dispatchedAt = 0;
+      worker.idleStartAt = (worker.windowId && !hasPendingTaskForProject(task.project))
+        ? (options.now ? nowFn() : task.finishedAt)
+        : 0;
       persistTasks();
       recordEvent('task.finished', { taskId: task.id, project: task.project, state: 'failed', durationMs: 0, source: 'launch' });
       stopWatcherIfIdle();
+      syncIdleTimer();
+      onRuntimeChange();
       onWorkerReply({ type: 'task.failed', project: task.project, status: 'failed', text: task.summary, task });
       void schedule();
+    } finally {
+      if (worker.taskId === task.id) {
+        worker.starting = false;
+        worker.updating = false;
+      }
     }
   }
 
@@ -755,16 +1100,22 @@ export function createWorkerManager(options = {}) {
     if (worker && worker.taskId === task.id) {
       worker.lastCompletion = source === 'tmux-dead' ? null : { taskId: task.id, finishedAt: task.finishedAt, source };
       worker.busy = false;
+      worker.starting = false;
+      worker.updating = false;
       worker.taskId = null;
       worker.dispatchedAt = 0;
       worker.sawBusy = false;
       worker.idleSince = 0;
       worker.idleScreen = '';
+      worker.idleStartAt = (source !== 'tmux-dead' && worker.windowId && !hasPendingTaskForProject(task.project))
+        ? (options.now ? nowFn() : task.finishedAt)
+        : 0;
     }
 
     persistTasks();
     recordEvent('task.finished', { taskId: task.id, project: task.project, state: normalized, durationMs, source });
     stopWatcherIfIdle();
+    syncIdleTimer();
     onRuntimeChange();
     log(`收到 Worker ${task.project} 回合回复 (${source}, ${normalized})`);
     onWorkerReply({ type: `task.${normalized}`, project: task.project, status: normalized, text: replyText, task });
@@ -809,36 +1160,32 @@ export function createWorkerManager(options = {}) {
         await tmux.sendKey(worker.target, 'Escape').catch(() => {});
         await tmux.sendKey(worker.target, 'C-c').catch(() => {});
         worker.busy = false;
+        worker.starting = false;
+        worker.updating = false;
         worker.taskId = null;
         worker.dispatchedAt = 0;
       }
-      if (task && !['succeeded', 'failed', 'cancelled'].includes(task.state)) {
+      if (task && !TERMINAL_TASK_STATES.has(task.state)) {
         task.state = 'cancelled';
         task.summary = '已取消';
         task.finishedAt = Date.now();
         persistTasks();
         recordEvent('task.finished', { taskId: task.id, project: task.project, state: 'cancelled', source: 'cancel' });
       }
+      if (worker) {
+        worker.idleStartAt = (worker.windowId && !hasPendingTaskForProject(id))
+          ? nowFn()
+          : 0;
+      }
       stopWatcherIfIdle();
+      syncIdleTimer();
+      onRuntimeChange();
       void schedule();
       return { ok: true, project: id, cancelledTaskId: task?.id || null };
     }
 
     if (action === 'close') {
-      if (worker?.windowId) await tmux.killWindow(worker.windowId).catch(() => {});
-      const task = worker?.taskId ? tasks.find(t => t.id === worker.taskId) : null;
-      if (task && task.state === 'running') {
-        task.state = 'cancelled';
-        task.summary = 'Worker 窗口已关闭';
-        task.finishedAt = Date.now();
-        persistTasks();
-        recordEvent('task.finished', { taskId: task.id, project: task.project, state: 'cancelled', source: 'close' });
-      }
-      workers.delete(id);
-      stopWatcherIfIdle();
-      onRuntimeChange();
-      void schedule();
-      return { ok: true, project: id, closed: true };
+      return closeWorkerEntry(id, worker, { reason: 'close' });
     }
 
     throw new Error(`未知 action：${action}（可选 inspect / key / cancel / close）`);
@@ -857,6 +1204,7 @@ export function createWorkerManager(options = {}) {
         session: w.session || null,
         busy: Boolean(w.busy),
         taskId: w.taskId || null,
+        idleStartAt: w.busy ? 0 : (Number(w.idleStartAt) || 0),
         submittedAt: w.submittedAt || 0,
         firstSubmittedAt: w.firstSubmittedAt || 0,
         dispatchedAt: w.dispatchedAt || 0,
@@ -906,6 +1254,10 @@ export function createWorkerManager(options = {}) {
         lastSent: entry.lastSent || runningTask?.request || '',
         taskId: busy ? runningTask.id : null,
         busy,
+        starting: false,
+        updating: false,
+        idleClosing: false,
+        idleStartAt: busy ? 0 : resolveAdoptedIdleStartAt(entry.project, entry, nowFn()),
         ready: true,
         cwd: runningTask?.cwd || findProject(entry.project)?.cwd || '',
         windowName: expectedName,
@@ -924,6 +1276,7 @@ export function createWorkerManager(options = {}) {
     }
 
     if (activeWorkersCount() > 0) ensureWatcher();
+    syncIdleTimer();
     if (tasks.some(t => t.state === 'queued')) void schedule();
     return adopted;
   }
@@ -960,6 +1313,7 @@ export function createWorkerManager(options = {}) {
       clearInterval(watchTimer);
       watchTimer = null;
     }
+    stopIdleTimer();
   }
 
   async function cancelTask(taskId) {
@@ -986,6 +1340,7 @@ export function createWorkerManager(options = {}) {
       model: w.model,
       busy: w.busy,
       taskId: w.taskId,
+      idleStartAt: w.busy ? 0 : (Number(w.idleStartAt) || 0),
     }));
   }
 
@@ -995,6 +1350,7 @@ export function createWorkerManager(options = {}) {
       clearInterval(watchTimer);
       watchTimer = null;
     }
+    stopIdleTimer();
     for (const w of workers.values()) {
       if (w.windowId) await tmux.killWindow(w.windowId).catch(() => {});
     }
@@ -1012,6 +1368,8 @@ export function createWorkerManager(options = {}) {
     listTasks,
     getTask,
     listWorkers,
+    checkIdleWorkers,
+    syncIdleTimer,
     exportRuntime,
     adoptRuntime,
     reconcileOrphanTasks,

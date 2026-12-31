@@ -117,6 +117,7 @@ export const ROUTER_MCP_TOOLS = [
         appliesTo: { type: 'string', enum: ['router', 'worker', 'both'], description: '可选：适用侧（router=仅调度/模型/通知/笔记/定时策略，不注入 Worker；worker=仅执行侧；both=双侧；不传则自动判断）' },
         tags: { type: 'array', items: { type: 'string' }, description: '可选：主题标签（如 deploy/go/docker/testing/browser/wechat/web），辅助按任务精准匹配' },
         summary: { type: 'string', description: '可选：给 Worker 的精简短文案（≤100字），不传则自动提炼' },
+        summaryEn: { type: 'string', description: 'add/update：appliesTo 为 worker/both 时必填。给 Claude 等英文 Worker 的英文短文案（≤240 字符）；修改 rule 时须一并更新，否则旧译文会被清除' },
         pinned: { type: 'boolean', description: '可选：true 时标记为受保护长期规则，自动整理绝不归档' },
         supersedes: { type: 'array', items: { type: 'string' }, description: 'add：被本条替换的旧决定 ID' },
         id: { type: 'string', description: 'update/delete/restore：目标决定 ID' },
@@ -209,7 +210,7 @@ export async function handleMcpRequest(msg, options = {}) {
         else throw new Error(`不支持的 space_note action：${action}`);
       }
       else if (name === 'space_decision') {
-        const action = args.action || (args.id && (args.rule !== undefined || args.appliesTo !== undefined || args.tags !== undefined || args.summary !== undefined || args.pinned !== undefined) ? 'update' : (args.rule ? 'add' : 'list'));
+        const action = args.action || (args.id && (args.rule !== undefined || args.appliesTo !== undefined || args.tags !== undefined || args.summary !== undefined || args.summaryEn !== undefined || args.pinned !== undefined) ? 'update' : (args.rule ? 'add' : 'list'));
         if (action === 'add') data = await call('decisions_add', { ...args, source: 'router' });
         else if (action === 'list') data = await call('decisions_list', args);
         else if (action === 'update') data = await call('decisions_update', args);

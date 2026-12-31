@@ -109,7 +109,7 @@ export function hasUnsubmittedDraft(screen, client = 'agy', sentText = '') {
   const normalizedBody = body.map((line, idx) => (idx === 0 ? line.replace(/^[>❯›]\s*/, '') : line)).join('\n').trim();
   if (!normalizedBody) return false;
   if (!sentText) return true;
-  if (/\[Pasted\s+Content\b|\[pasted\s+#?\d+/i.test(normalizedBody)) return true;
+  if (/\[Pasted\s+(?:Content|text)\b|\[pasted\s+#?\d+/i.test(normalizedBody)) return true;
   const firstLine = String(sentText).trim().split('\n').map(l => l.trim()).find(Boolean) || '';
   const anchor = firstLine.slice(0, Math.min(firstLine.length, 16));
   return anchor.length >= 2 && normalizedBody.includes(anchor);
@@ -181,7 +181,7 @@ export function isBusyScreen(screen) {
 
 export function isIdleScreen(screen, client = 'agy') {
   const status = statusLine(screen);
-  if (!status || isBusyScreen(screen) || isFeedbackPrompt(screen)) return false;
+  if (!status || isBusyScreen(screen) || isFeedbackPrompt(screen) || isUpdatePrompt(screen, client)) return false;
   if (client === 'agy') return status.includes('? for shortcuts') || hasPromptBox(screen);
   if (client === 'pi') return hasPiPromptBox(screen) || hasPromptBox(screen);
   if (client === 'codebuddy') return status.includes('? for shortcuts') || hasPromptBox(screen) || /[❯>]\s*$/.test(status);
@@ -251,6 +251,60 @@ export async function dismissFeedbackPrompt(tmux, target, screen, state = {}, op
   return true;
 }
 
+const AGY_AGENT_VIEW_FOOTER_RE = /\?\s*all keys\s*·\s*alt\+(\[\s*list|\]\s*chat)/i;
+
+export function isAgyAgentView(screen) {
+  if (!screen) return false;
+  const lines = visibleScreen(screen, 25)
+    .replace(ANSI_ESCAPE_RE, '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return false;
+  if (lines.slice(-4).some(line => AGY_AGENT_VIEW_FOOTER_RE.test(line))) return true;
+  const visible = lines.join('\n');
+  return /◆\s*Agent View\b/.test(visible) && /\balt\+\[\s*list|\balt\+\]\s*chat/i.test(visible);
+}
+
+export function resolveAgyAgentViewKeys(screen) {
+  if (!isAgyAgentView(screen)) return null;
+  const lines = visibleScreen(screen, 8)
+    .replace(ANSI_ESCAPE_RE, '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean);
+  const footer = lines.slice(-4).find(line => AGY_AGENT_VIEW_FOOTER_RE.test(line)) || '';
+  if (/alt\+\]\s*chat/i.test(footer)) {
+    // Focus is on the left list (or list-only): first M-] focuses chat, second M-] closes the list.
+    return ['M-]', 'M-]'];
+  }
+  // Focus is on the right chat pane (`alt+[ list`): single M-] closes the list and returns to chat-only.
+  return ['M-]'];
+}
+
+export async function dismissAgyAgentView(tmux, target, screen, state = {}, options = {}) {
+  if (!isAgyAgentView(screen) || isBusyScreen(screen)) {
+    state.attempts = 0;
+    state.lastSentAt = 0;
+    return false;
+  }
+  const now = options.now ? options.now() : Date.now();
+  const retryMs = options.retryMs ?? 1500;
+  const maxAttempts = options.maxAttempts ?? 4;
+  const keyDelayMs = options.keyDelayMs ?? 80;
+  if ((state.attempts || 0) >= maxAttempts) return false;
+  if (state.lastSentAt && now - state.lastSentAt < retryMs) return false;
+  const keys = resolveAgyAgentViewKeys(screen);
+  if (!keys?.length) return false;
+  state.lastSentAt = now;
+  state.attempts = (state.attempts || 0) + 1;
+  for (let i = 0; i < keys.length; i++) {
+    await tmux.sendKey(target, keys[i]).catch(() => {});
+    if (i < keys.length - 1 && keyDelayMs > 0) await sleep(keyDelayMs);
+  }
+  return true;
+}
+
 const TRUST_YES_LINE_RE = /^(?:[❯>›]\s*)?(?:\d+\.\s*)?(?:Yes,\s*(?:I trust this folder|proceed|continue)|Trust and continue)\b/i;
 const TRUST_NO_LINE_RE = /^(?:[❯>›]\s*)?(?:\d+\.\s*)?(?:No,\s*(?:exit|quit)|Back to Agent Command Center)\b/i;
 const TRUST_CURSOR_RE = /^[❯>›]\s*/;
@@ -304,8 +358,54 @@ export function resolveTrustPromptKeys(screen) {
   return null;
 }
 
+const CODEX_UPDATE_HEADER_RE = /Update available(?:\s*[·•:\-]\s*v?([0-9][0-9A-Za-z._-]*)\s*(?:→|->|to)\s*v?([0-9][0-9A-Za-z._-]*))?/i;
+
+function detectCodexUpdatePrompt(screen) {
+  if (!screen || isBusyScreen(screen) || isTrustPrompt(screen) || hasPromptBox(screen)) return null;
+  const visible = visibleScreen(screen, 40).replace(ANSI_ESCAPE_RE, '');
+  const header = CODEX_UPDATE_HEADER_RE.exec(visible);
+  if (!header) return null;
+  const hasUpdateOption = /\b1\.\s*Update now\b/i.test(visible);
+  const hasSkipOption = /\bSkip until next version\b/i.test(visible) ||
+    (/\b\d+\.\s*Skip\b/i.test(visible) && /\besc\s+skip\b/i.test(visible));
+  if (!hasUpdateOption || !hasSkipOption) return null;
+  const currentVersion = header[1] || null;
+  const latestVersion = header[2] || null;
+  const summary = currentVersion && latestVersion
+    ? `Update available · ${currentVersion} → ${latestVersion}`
+    : 'Update available';
+  return {
+    client: 'codex',
+    currentVersion,
+    latestVersion,
+    dismissKeys: ['Escape'],
+    summary,
+  };
+}
+
+// Per-CLI interactive update prompt detectors (add new entries here to extend support).
+const UPDATE_PROMPT_DETECTORS = {
+  codex: detectCodexUpdatePrompt,
+};
+
+export function detectUpdatePrompt(screen, client = 'codex') {
+  if (!screen) return null;
+  const detector = UPDATE_PROMPT_DETECTORS[client];
+  if (!detector) return null;
+  return detector(screen);
+}
+
+export function isUpdatePrompt(screen, client = 'codex') {
+  return Boolean(detectUpdatePrompt(screen, client));
+}
+
+export function resolveUpdatePromptKeys(screen, client = 'codex') {
+  const info = detectUpdatePrompt(screen, client);
+  return info?.dismissKeys?.length ? [...info.dismissKeys] : null;
+}
+
 export function isReadyScreen(screen, client = 'agy') {
-  if (!screen || isTrustPrompt(screen) || isFeedbackPrompt(screen) || !isIdleScreen(screen, client)) return false;
+  if (!screen || isTrustPrompt(screen) || isFeedbackPrompt(screen) || isUpdatePrompt(screen, client) || !isIdleScreen(screen, client)) return false;
   const visible = visibleScreen(screen, 25).replace(ANSI_ESCAPE_RE, '');
   if (client === 'agy') {
     if (hasPromptBox(screen)) return true;
@@ -320,6 +420,29 @@ export function isReadyScreen(screen, client = 'agy') {
     return hasPromptBox(screen) && hasCodexSessionChrome(screen);
   }
   return !visible.includes('Select login method:');
+}
+
+const TMUX_SET_BUFFER_MAX_BYTES = 4096;
+
+function splitUtf8Chunks(text, maxBytes = TMUX_SET_BUFFER_MAX_BYTES) {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return [text];
+  const chunks = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i);
+    const step = cp > 0xffff ? 2 : 1;
+    const cpBytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (bytes > 0 && bytes + cpBytes > maxBytes) {
+      chunks.push(text.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += cpBytes;
+    i += step;
+  }
+  if (start < text.length) chunks.push(text.slice(start));
+  return chunks;
 }
 
 export function createTmux(options = {}) {
@@ -442,8 +565,17 @@ export function createTmux(options = {}) {
     const normalized = String(text ?? '').replace(/\r\n/g, '\n');
     if (bracketedPaste && normalized) {
       const bufName = `ls-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      await run('set-buffer', '-b', bufName, '--', normalized);
-      await run('paste-buffer', '-p', '-d', '-b', bufName, '-t', target);
+      const chunks = splitUtf8Chunks(normalized);
+      try {
+        for (let i = 0; i < chunks.length; i++) {
+          if (i === 0) await run('set-buffer', '-b', bufName, '--', chunks[i]);
+          else await run('set-buffer', '-a', '-b', bufName, '--', chunks[i]);
+        }
+        await run('paste-buffer', '-p', '-d', '-b', bufName, '-t', target);
+      } catch (err) {
+        await run('delete-buffer', '-b', bufName).catch(() => {});
+        throw err;
+      }
     } else {
       const lines = normalized.split('\n');
       for (let i = 0; i < lines.length; i++) {
@@ -475,15 +607,53 @@ export function createTmux(options = {}) {
     const trustKeyDelayMs = options.trustKeyDelayMs ?? Math.min(80, pollMs);
     const feedbackRetryMs = options.feedbackRetryMs ?? 1500;
     const maxFeedbackAttempts = options.maxFeedbackAttempts ?? 4;
+    const updatePromptRetryMs = options.updatePromptRetryMs ?? 1500;
+    const maxUpdatePromptAttempts = options.maxUpdatePromptAttempts ?? 4;
+    const onUpdatePrompt = typeof options.onUpdatePrompt === 'function' ? options.onUpdatePrompt : null;
     const deadline = Date.now() + timeoutMs;
     let lastTrustSentAt = 0;
     let trustAttempts = 0;
     const feedbackState = { attempts: 0, lastSentAt: 0 };
+    const agentViewState = { attempts: 0, lastSentAt: 0 };
+    const updatePromptState = { attempts: 0, lastSentAt: 0 };
     let fallbackIdleSince = 0;
     while (Date.now() < deadline) {
       const screen = await capturePane(target, 120);
       if (screen) {
         const visible = visibleScreen(screen, 25).replace(ANSI_ESCAPE_RE, '');
+        const updatePrompt = detectUpdatePrompt(screen, client);
+        if (updatePrompt) {
+          fallbackIdleSince = 0;
+          if (onUpdatePrompt) {
+            const action = await onUpdatePrompt(updatePrompt, { screen, target, client });
+            if (action === 'abort') {
+              const err = new Error(`${client} 检测到更新提示：${updatePrompt.summary}`);
+              err.code = 'CLI_UPDATE_PROMPT';
+              err.updatePrompt = updatePrompt;
+              throw err;
+            }
+            if (action === 'wait') {
+              await sleep(pollMs);
+              continue;
+            }
+          }
+          const now = Date.now();
+          if (updatePromptState.attempts < maxUpdatePromptAttempts && (!updatePromptState.lastSentAt || now - updatePromptState.lastSentAt >= updatePromptRetryMs)) {
+            const keys = updatePrompt.dismissKeys || ['Escape'];
+            updatePromptState.lastSentAt = now;
+            updatePromptState.attempts += 1;
+            for (let i = 0; i < keys.length; i++) {
+              await sendKey(target, keys[i]).catch(() => {});
+              if (i < keys.length - 1 && trustKeyDelayMs > 0) await sleep(trustKeyDelayMs);
+            }
+          }
+          await sleep(pollMs);
+          continue;
+        }
+        if (updatePromptState.attempts) {
+          updatePromptState.attempts = 0;
+          updatePromptState.lastSentAt = 0;
+        }
         if (isTrustPrompt(screen) && !isIdleScreen(screen, client)) {
           fallbackIdleSince = 0;
           const now = Date.now();
@@ -513,6 +683,19 @@ export function createTmux(options = {}) {
         if (feedbackState.attempts) {
           feedbackState.attempts = 0;
           feedbackState.lastSentAt = 0;
+        }
+        if (client === 'agy' && isAgyAgentView(screen)) {
+          fallbackIdleSince = 0;
+          await dismissAgyAgentView({ sendKey }, target, screen, agentViewState, {
+            retryMs: feedbackRetryMs,
+            maxAttempts: maxFeedbackAttempts,
+          });
+          await sleep(pollMs);
+          continue;
+        }
+        if (agentViewState.attempts) {
+          agentViewState.attempts = 0;
+          agentViewState.lastSentAt = 0;
         }
         if (isReadyScreen(screen, client)) return { ready: true, screen };
         const canFallbackIdle =

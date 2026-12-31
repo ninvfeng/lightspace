@@ -273,6 +273,7 @@ export function buildSetupConfig({
     workspace: ws,
     tmuxSession: session,
     maxWorkers: 3,
+    workerIdleTimeoutMs: 3600000,
     proxy: proxy || '',
     router: {
       client: routerClient,

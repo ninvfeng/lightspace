@@ -358,11 +358,11 @@ test('weixin: stripMarkdownForWeixin cleans Markdown without harming URLs, paths
     ['[https://space.lighttools.net](https://space.lighttools.net)', 'https://space.lighttools.net'],
     ['[**官网**](https://space.lighttools.net)', '官网 https://space.lighttools.net'],
     ['**[官网](https://space.lighttools.net)**', '官网 https://space.lighttools.net'],
-    ['[notes.md](file:///data/docker/my%20notes.md#L10-L20)', '/data/docker/my notes.md#L10-L20'],
+    ['[notes.md](file:///home/me/my%20notes.md#L10-L20)', '/home/me/my notes.md#L10-L20'],
     ['[维基](https://en.wikipedia.org/wiki/Foo_(bar))', '维基 https://en.wikipedia.org/wiki/Foo_(bar)'],
     ['[doc](https://example.com/a__b__/index.html)', 'doc https://example.com/a__b__/index.html'],
     // tables
-    ['| 项目 | 状态 |\n| --- | --- |\n| **pinmark** | 已上线 |\n| lightspace | __进行中__ |', '项目 | 状态\npinmark | 已上线\nlightspace | 进行中'],
+    ['| 项目 | 状态 |\n| --- | --- |\n| **demoapp** | 已上线 |\n| lightspace | __进行中__ |', '项目 | 状态\ndemoapp | 已上线\nlightspace | 进行中'],
     ['项目 | 状态\n--- | ---\nA | B', '项目 | 状态\nA | B'],
     ['| :--- | :---: | ---: |', ''],
     ['| - | - |', '- | -'],

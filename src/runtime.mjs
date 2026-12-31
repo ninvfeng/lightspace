@@ -160,6 +160,7 @@ export function paths(env = process.env) {
     notes: join(state, 'notes.json'),
     decisions: join(state, 'decisions.json'),
     schedules: join(state, 'schedules.json'),
+    clientUpdates: join(state, 'client-updates.json'),
     weixinReplyTarget: join(state, 'weixin-reply-target.json'),
     events: join(state, 'events.jsonl'),
     projectsState: join(state, 'projects.json'),
@@ -211,6 +212,15 @@ export function loadModelPolicyFile(filePath = paths().modelPolicy) {
 }
 
 export const DEFAULT_NO_PROXY = 'localhost,127.0.0.1,::1';
+export const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 3_600_000;
+
+export function resolveWorkerIdleTimeoutMs(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_WORKER_IDLE_TIMEOUT_MS;
+  if (value === false) return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_WORKER_IDLE_TIMEOUT_MS;
+  return n > 0 ? Math.floor(n) : 0;
+}
 
 export function mergeNoProxy(...values) {
   const seen = new Set();
@@ -234,6 +244,7 @@ export function loadConfig(env = process.env) {
     workspace: p.home || process.cwd(),
     tmuxSession: p.instance ? `lightspace-${p.instance}` : 'lightspace',
     maxWorkers: 3,
+    workerIdleTimeoutMs: DEFAULT_WORKER_IDLE_TIMEOUT_MS,
     proxy: process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '',
     noProxy: DEFAULT_NO_PROXY,
     router: { client: 'agy', windowName: 'router', model: null, extraArgs: [] },
@@ -245,6 +256,9 @@ export function loadConfig(env = process.env) {
       accountId: null,
     },
     workerDefaults: { client: 'auto', model: null },
+    // Language of system-injected worker text, per client (others: zh)
+    workerLanguage: { claude: 'en' },
+    clientUpdates: {},
     modelPolicyFile: 'models.json',
     models: {
       agy: ['default'],
@@ -280,6 +294,8 @@ export function loadConfig(env = process.env) {
         panel: { ...base.panel, ...(parsed.panel || {}) },
         weixin: mergedWeixin,
         workerDefaults: { ...base.workerDefaults, ...(parsed.workerDefaults || {}) },
+        workerLanguage: { ...base.workerLanguage, ...(parsed.workerLanguage || {}) },
+        clientUpdates: { ...base.clientUpdates, ...(parsed.clientUpdates && typeof parsed.clientUpdates === 'object' ? parsed.clientUpdates : {}) },
         models: { ...base.models, ...(parsed.models || {}) },
       };
     } catch {}

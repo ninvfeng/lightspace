@@ -39,13 +39,14 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 | `src/schedules.mjs` | 定时任务（Cron / Schedules）持久化存储（`state/schedules.json`）、标准 5 位 cron 解析与时区计算、防重入调度及动作执行（`weixin_image`/`router`/`worker`） |
 | `src/panel.mjs` | tmux TUI 面板（概览、笔记、定时任务等）；与 CLI/MCP 一样，通过 Unix Socket RPC 读取和管理定时任务 |
 | `src/usage.mjs` | 读取 agy / Claude 状态栏脚本写出的 `usage-cache.json`，统一为 5h/7d 已用百分比，供面板「可用 CLI 与模型」区展示 |
+| `src/client-updates.mjs` | CLI 客户端更新管理：Worker 启动遇到更新菜单时，按 `clientUpdates.<client>` 执行用户配置的更新命令（并发去重、超时、`fallback=skip/fail`），记录写入 `state/client-updates.json`；未配置则按 Escape 跳过 |
 | `src/events.mjs` | 只追加事件流水（`state/events.jsonl`：task.created/finished/asked/corrected）与 `computeRoutePriors` 路由先验统计 |
 | `tests/*.test.mjs` | 基于 `node:test` 的单元测试与端到端模拟测试（`setup.test.mjs` 向导/适配器，`weixin-builtin.test.mjs` 内置桥接/二维码/Claude Router Hook） |
 
 ## 3. 核心架构与数据流
 
 - **入站链路**：微信消息 / Worker 回复 / `lightspace send` → 写入 `state/inbox.json` → `service.mjs` 检测 Router 空闲后通过 `tmux send-keys` 注入。
-- **上下文压缩**：自动压缩达到阈值后触发；微信 `/compact`、`压缩`、`新对话` 精确匹配（去首尾空白）可手动触发，不受自动阈值或开关限制。两者共用投递门闩，只在空白且空闲的输入框提交原生 `/compact`。压缩期间消息继续入盘；超时不发送中断键，确认空闲后再放行。热重启认领同一 pane 时须保留待执行请求、压缩状态与冷却记录。
+- **上下文压缩**：自动压缩达到阈值后触发；微信 `/compact`、`压缩` 精确匹配（去首尾空白）可手动触发，不受自动阈值或开关限制。两者共用投递门闩，只在空白且空闲的输入框提交原生 `/compact`。压缩期间消息继续入盘；超时不发送中断键，确认空闲后再放行。热重启认领同一 pane 时须保留待执行请求、压缩状态与冷却记录。
 - **出站链路**：Router（`agy`）回合结束触发 `Stop` Hook → `router-hook.mjs` 从 `transcript_full.jsonl` 提取最后一条无 `tool_calls` 的 `PLANNER_RESPONSE` → RPC `router_turn_done` → 去重后发回微信并释放 `busy`。
 - **Worker 回传链路**：
   - `agy` Worker：由 `router-hook.mjs` 的 `Stop` Hook 回调 `worker_turn_done`。
@@ -55,7 +56,7 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
   - `codex` Router / Worker：幂等 upsert `src/codex-hook.mjs` 到 `~/.codex/hooks.json`（保留 `herdr` 等已有条目，非 Light Space 会话立即空退出），通过 `--enable hooks --dangerously-bypass-hook-trust --dangerously-bypass-approvals-and-sandbox` 以原生 tmux TUI 启动；长/多行投递使用 tmux bracketed paste（`set-buffer` + `paste-buffer -p -d`）避免触发 Codex 粘贴突发检测吞掉回车；Router 模式通过 `-c mcp_servers.lightspace=...` 窗口级挂载 MCP（不写全局 `config.toml`），`SessionStart` 注入 Router 上下文，`UserPromptSubmit` 上报忙碌，`Stop` 回传回复与 token 用量；Worker 模式仅 `Stop` 回调 `worker_turn_done`（`source=codex-hook`）。
   - agy / Pi / Claude / Codex 的原生回调可在任务结束后转发新回合，标记为 `[Worker:<项目> 后续 <任务ID>]`，不改动原任务；只接受当前 Worker 会话有身份、可去重的有效回复。
   - 其他客户端或 Hook 遗漏时：`worker-manager.mjs` 仅在任务运行时通过 tmux 屏幕状态轮询兜底，不通过空闲抓屏推送通知。
-- **指令拦截**：微信 `/help` 由 `service.mjs` 直接回菜单。`/new`（含 `[微信消息] /new` 及附带后续提示词）仍重启 Router 窗口，不将原文注入对话，同时清空队列中未提交的用户消息，保留 `worker`/`system` 通知；与仅压缩上下文的 `新对话` 不同。
+- **指令拦截**：微信 `/help` 由 `service.mjs` 直接回菜单。`/new`（含 `[微信消息] /new` 及附带后续提示词）与精确匹配的 `新对话` 均重启 Router 窗口，不将原文注入对话，同时清空队列中未提交的用户消息，保留 `worker`/`system` 通知；与仅压缩上下文的 `/compact`、`压缩` 不同。
 
 ## 4. 关键设计约束（修改代码时必须遵守）
 
@@ -93,6 +94,6 @@ Light Space（轻空间）是基于**独立常驻守护进程 + tmux 原生通�
 ## 6. 注意力与沉淀（已拍板决定 / 习惯学习）
 
 - **Router 回复照常每条发微信**；Worker 回复若在等决定（`detectWorkerAsk`）会以 `[Worker:xxx 提问]` 注入 Router，Router 先按「已拍板决定」自行判断并回 Worker，红线类（删数据/停服/花钱/对外发消息/密钥权限/产品方向）或无依据时才带选项转问用户。
-- **已拍板决定**只记用户明确拍板的决定，Agent 推断不记；Router `SessionStart` 注入全部，Worker 仅在新窗口或决定变更（`rev`）时在任务前附本项目+全局条目，热窗口不重复注入。CLI：`lightspace decisions`。
+- **已拍板决定**只记用户明确拍板的决定，Agent 推断不记；Router `SessionStart` 注入全部，Worker 按任务定向筛选本项目+全局的相关条目（限条数与字数），只读查询不附带，热窗口不重复注入同版本条目。英文 Worker（`workerLanguage`，默认 `claude: en`）使用 `summaryEn`，缺失则跳过并由整理报告提示补齐。每日整理：`lightspace schedules add-decisions-tidy`。CLI：`lightspace decisions`。
 - **习惯学习**不进 prompt：`events.jsonl` 统计近 30 天自动选型任务的不良率（失败/取消/30 分钟内被显式换模型重派），以 `learned±N` 加减分喂给 `model-scheduler`；显式指定模型的任务不计样本。CLI：`lightspace why [任务ID]`。
 

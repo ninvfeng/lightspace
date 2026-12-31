@@ -2,6 +2,7 @@
   "workspace": ".",
   "tmuxSession": "lightspace",
   "maxWorkers": 3,
+  "workerIdleTimeoutMs": 3600000,
   "proxy": "",
   "router": {
     "client": "agy",
@@ -26,6 +27,7 @@
     "client": "auto",
     "model": null
   },
+  "clientUpdates": {},
   "modelPolicyFile": "models.json",
   "models": {
     "agy": ["default"],

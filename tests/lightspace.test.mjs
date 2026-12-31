@@ -21,13 +21,17 @@ import { runSupervisor } from '../src/supervisor.mjs';
 import { createLocalWeixinStore, renderQrTerminal, runWeixinQRLogin } from '../src/weixin.mjs';
 import {
   createTmux,
+  dismissAgyAgentView,
   dismissFeedbackPrompt,
+  hasUnsubmittedDraft,
+  isAgyAgentView,
   isBusyScreen,
   isFeedbackPrompt,
   isIdleScreen,
   isReadyScreen,
   isTrustPrompt,
   parseAgyStatusBar,
+  resolveAgyAgentViewKeys,
   resolveFeedbackPromptKeys,
   resolveTrustPromptKeys,
 } from '../src/tmux.mjs';
@@ -124,7 +128,8 @@ after(() => {
 
 function createFakeTmux() {
   const sessions = new Set();
-  const windows = new Map(); // windowId -> { session, name, paneId, screen, sentText: [], sentKeys: [], launchArgs: [] }
+  const windows = new Map(); // windowId -> { session, name, paneId, screen, sentText: [], pastedText: [], sentKeys: [], launchArgs: [] }
+  const buffers = new Map();
   const selectedWindows = [];
   let nextWin = 1;
 
@@ -163,6 +168,7 @@ function createFakeTmux() {
             ? '──────────────────────────────\n\n──────────────────────────────\n0.0%/200k (auto)  (zhipu) glm-5.4 • high\n'
             : 'Antigravity CLI\n? for shortcuts   Gemini 3\n',
           sentText: [],
+          pastedText: [],
           sentKeys: [],
           launchArgs: args,
         });
@@ -183,6 +189,29 @@ function createFakeTmux() {
         const target = args[args.indexOf('-t') + 1];
         const w = windows.get(target) || [...windows.values()].find(win => win.paneId === target);
         return { stdout: w ? w.screen : '' };
+      }
+      if (cmd === 'set-buffer') {
+        const append = args.includes('-a');
+        const name = args[args.indexOf('-b') + 1];
+        const text = args[args.length - 1];
+        buffers.set(name, (append ? (buffers.get(name) || '') : '') + text);
+        return { stdout: '' };
+      }
+      if (cmd === 'paste-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        const target = args[args.indexOf('-t') + 1];
+        const w = windows.get(target) || [...windows.values()].find(win => win.paneId === target);
+        if (!w) throw new Error('missing window');
+        const text = buffers.get(name) || '';
+        w.sentText.push(text);
+        w.pastedText.push(text);
+        if (args.includes('-d')) buffers.delete(name);
+        return { stdout: '' };
+      }
+      if (cmd === 'delete-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        buffers.delete(name);
+        return { stdout: '' };
       }
       if (cmd === 'send-keys') {
         const target = args[args.indexOf('-t') + 1];
@@ -464,9 +493,12 @@ test('Router compaction waits for idle, preserves queued Weixin/Worker messages 
   }
 });
 
-test('Weixin compaction aliases match whole messages and do not alias /new', () => {
-  for (const text of ['/compact', ' /COMPACT\n', '  压缩  ', '\n新对话\t']) {
+test('Weixin command aliases match whole messages for compact and new', () => {
+  for (const text of ['/compact', ' /COMPACT\n', '  压缩  ']) {
     assert.deepEqual(parseWeixinCommand(text), { name: 'compact' });
+  }
+  for (const text of ['新对话', '\n新对话\t', '  新对话  ']) {
+    assert.deepEqual(parseWeixinCommand(text), { name: 'new', rest: '' });
   }
   for (const text of ['压缩日志', '请问怎么开启新对话？', '压缩。', '新对话\n继续', '/compact now', '/compacted']) {
     assert.equal(parseWeixinCommand(text), null);
@@ -503,11 +535,11 @@ test('Weixin manual compact waits for an empty editor, sends native command once
     const win = f.windows.get(id);
     f.deliver('/help');
     await waitFor(() => f.replies.length === 1);
-    assert.match(f.replies[0].text, /\/compact、压缩、新对话[\s\S]*\/new[\s\S]*\/note/);
+    assert.match(f.replies[0].text, /\/compact、压缩[\s\S]*\/new \[消息\]、新对话[\s\S]*\/note/);
     assert.deepEqual(win.sentText, []);
 
     win.screen = compactScreen(2, '⣯  Calling MCP tool... 7s');
-    f.deliver(' 新对话 ');
+    f.deliver(' 压缩 ');
     await waitFor(() => f.replies.length === 2);
     assert.match(f.replies[1].text, /已收到压缩请求/);
     await svc.flushInbox();
@@ -735,7 +767,30 @@ test('claude workspace trust prompt detection handles cursor on No, exit and Yes
           }
           return { stdout: screen };
         }
-        if (cmd === 'send-keys') {
+        if (cmd === 'set-buffer') {
+        const append = args.includes('-a');
+        const name = args[args.indexOf('-b') + 1];
+        const text = args[args.length - 1];
+        buffers.set(name, (append ? (buffers.get(name) || '') : '') + text);
+        return { stdout: '' };
+      }
+      if (cmd === 'paste-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        const target = args[args.indexOf('-t') + 1];
+        const w = windows.get(target) || [...windows.values()].find(win => win.paneId === target);
+        if (!w) throw new Error('missing window');
+        const text = buffers.get(name) || '';
+        w.sentText.push(text);
+        w.pastedText.push(text);
+        if (args.includes('-d')) buffers.delete(name);
+        return { stdout: '' };
+      }
+      if (cmd === 'delete-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        buffers.delete(name);
+        return { stdout: '' };
+      }
+      if (cmd === 'send-keys') {
           sentKeys.push(args[args.length - 1]);
           return { stdout: '' };
         }
@@ -761,7 +816,30 @@ test('claude workspace trust prompt detection handles cursor on No, exit and Yes
       tmuxExec: async args => {
         const cmd = args[0];
         if (cmd === 'capture-pane') return { stdout: screen };
-        if (cmd === 'send-keys') {
+        if (cmd === 'set-buffer') {
+        const append = args.includes('-a');
+        const name = args[args.indexOf('-b') + 1];
+        const text = args[args.length - 1];
+        buffers.set(name, (append ? (buffers.get(name) || '') : '') + text);
+        return { stdout: '' };
+      }
+      if (cmd === 'paste-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        const target = args[args.indexOf('-t') + 1];
+        const w = windows.get(target) || [...windows.values()].find(win => win.paneId === target);
+        if (!w) throw new Error('missing window');
+        const text = buffers.get(name) || '';
+        w.sentText.push(text);
+        w.pastedText.push(text);
+        if (args.includes('-d')) buffers.delete(name);
+        return { stdout: '' };
+      }
+      if (cmd === 'delete-buffer') {
+        const name = args[args.indexOf('-b') + 1];
+        buffers.delete(name);
+        return { stdout: '' };
+      }
+      if (cmd === 'send-keys') {
           const key = args[args.length - 1];
           sentKeys.push(key);
           if (key === 'Enter') screen = claudeReady;
@@ -1145,6 +1223,23 @@ test('Weixin /new restarts Router for a fresh conversation without injecting [�
   assert.ok(thirdWinId && thirdWinId !== secondWinId);
   assert.equal(fakeTmux.windows.get(thirdWinId).sentText.join(''), '[微信消息] 重新检查一下');
   assert.equal(fakeWx.sentTexts.length, 1);
+
+  // Send bare 新对话 from Weixin -> restarts Router and replies confirmation, never triggers /compact
+  fakeWx.deliver({
+    userId: 'wx-u1',
+    contextToken: 'ctx-4',
+    content: [{ type: 'text', text: '  新对话  ' }],
+  });
+  await new Promise(r => setTimeout(r, 150));
+
+  const fourthWinId = svc.router.windowId;
+  assert.ok(fourthWinId && fourthWinId !== thirdWinId);
+  assert.equal(fakeTmux.windows.has(thirdWinId), false);
+  assert.equal(svc.router.ready, true);
+  assert.equal(svc.router.busy, false);
+  assert.equal(fakeTmux.windows.get(fourthWinId).sentText.join(''), '');
+  assert.equal(fakeWx.sentTexts.length, 2);
+  assert.equal(fakeWx.sentTexts[1].text, '已开启新对话。');
 
   await svc.close();
 });
@@ -3373,9 +3468,9 @@ test('panel narrow portrait layout (38/40/48 cols) never overflows cols and pres
     weixin: { connected: true, accountId: '0e57a1a86ae6@im.bot' },
     inboxPending: 2,
     projects: [
-      { id: 'prompt', description: '提示词.com' },
+      { id: 'prompt', description: '提示词站' },
       { id: 'lightspace', description: 'Light Space 轻空间' },
-      { id: 'pinmark', description: 'Pinmark' },
+      { id: 'demoapp', description: 'Demoapp' },
     ],
     workers: [
       { project: 'prompt', windowId: '@2', client: 'claude', model: 'claude-opus-5-5', busy: true, taskId: 'T022' },
@@ -3388,7 +3483,7 @@ test('panel narrow portrait layout (38/40/48 cols) never overflows cols and pres
     notesCount: 5,
     notes: [
       { id: 'N011', title: '优化提示词网站详情页与移动端交互', content: '需要在竖屏手机端确保不出现横向滚动条，并且支持快速筛选。', category: 'todo', tags: ['mobile', 'ui'], source: 'weixin', updatedAt: now - 60_000, status: 'done', updates: [{ summary: '已完成响应式改造', taskId: 'T022', createdAt: now - 30_000 }] },
-      { id: 'N012', title: '记录一个关于轻空间窄屏适配的想法', content: '在 lightmux 里 40 列也能顺畅浏览。', category: 'idea', tags: ['panel'], source: 'panel', updatedAt: now - 120_000 },
+      { id: 'N012', title: '记录一个关于轻空间窄屏适配的想法', content: '在终端里 40 列也能顺畅浏览。', category: 'idea', tags: ['panel'], source: 'panel', updatedAt: now - 120_000 },
       { id: 'N013', title: '备忘：定期检查模型额度', content: '重点观察 claude 与 agy 的 5 小时窗口节奏。', category: 'memo', tags: [], source: 'panel', updatedAt: now - 180_000 },
       { id: 'N014', title: '思考：窄屏弹窗操作体验', content: '保证保存与取消按钮可直接点按。', category: 'thought', tags: [], source: 'panel', updatedAt: now - 240_000 },
     ],
@@ -3591,7 +3686,7 @@ test('入站插件注册表：配置归一化、启停、优先级排序与异�
     '/alpha <x>：alpha 插件',
   ]);
   assert.equal(buildWeixinHelp([]).includes('插件指令'), false);
-  assert.match(buildWeixinHelp(['日报投稿 <内容>：记录到 dailynews']), /插件指令[\s\S]*- 日报投稿 <内容>：记录到 dailynews/);
+  assert.match(buildWeixinHelp(['日报投稿 <内容>：记录到 dailybrief']), /插件指令[\s\S]*- 日报投稿 <内容>：记录到 dailybrief/);
 });
 
 test("echo-example 内置示例插件：经插件注册表加载后拦截前缀消息直接回复，不进 Router", async () => {
@@ -4413,6 +4508,280 @@ test('panel usage: reads agy/claude statusline caches and shows used % under eac
     assert.deepEqual(rows[5], { text: '已用 5h 12% 2h · 7d 0%', cliIdx: 1 });
     assert.equal(rows.length, 7);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('tmux sendText chunks large bracketedPaste payloads with set-buffer -a and cleans up on error', async () => {
+  const calls = [];
+  const tmux = createTmux({
+    tmuxExec: async args => {
+      calls.push(args);
+      return { stdout: '' };
+    },
+  });
+  // ~10KB UTF-8 containing CJK, Chinese quotes, inequality symbols, and 4-byte emoji
+  const payload = '“测试”≤15°C ≥3A 🚀\n'.repeat(420);
+  assert.ok(Buffer.byteLength(payload, 'utf8') > 8192);
+  await tmux.sendText('%1', payload, { submit: true, bracketedPaste: true, submitDelayMs: 0 });
+
+  const setCalls = calls.filter(a => a[0] === 'set-buffer');
+  assert.ok(setCalls.length >= 3, `expected >=3 set-buffer chunks, got ${setCalls.length}`);
+  const buf = setCalls[0][setCalls[0].indexOf('-b') + 1];
+  assert.equal(setCalls[0].includes('-a'), false);
+  let rebuilt = '';
+  for (let i = 0; i < setCalls.length; i++) {
+    const a = setCalls[i];
+    if (i > 0) assert.equal(a.includes('-a'), true);
+    assert.equal(a[a.indexOf('-b') + 1], buf);
+    const chunk = a[a.length - 1];
+    assert.ok(Buffer.byteLength(chunk, 'utf8') <= 4096);
+    // Must not split surrogate pairs
+    assert.ok(!/[\uD800-\uDBFF]$/.test(chunk) && !/^[\uDC00-\uDFFF]/.test(chunk));
+    rebuilt += chunk;
+  }
+  assert.equal(rebuilt, payload);
+  assert.deepEqual(calls[setCalls.length], ['paste-buffer', '-p', '-d', '-b', buf, '-t', '%1']);
+  assert.deepEqual(calls[setCalls.length + 1], ['send-keys', '-t', '%1', 'Enter']);
+
+  // Failure during mid-chunk append cleans up partial buffer
+  const failCalls = [];
+  const failTmux = createTmux({
+    tmuxExec: async args => {
+      failCalls.push(args);
+      if (args[0] === 'set-buffer' && args.includes('-a')) throw new Error('boom');
+      return { stdout: '' };
+    },
+  });
+  await assert.rejects(() => failTmux.sendText('%1', payload, { submit: true, bracketedPaste: true, submitDelayMs: 0 }), /boom/);
+  assert.ok(failCalls.some(a => a[0] === 'delete-buffer'));
+});
+
+test('hasUnsubmittedDraft recognizes agy [Pasted text #1 +N lines] paste chip', () => {
+  const pastedScreen = [
+    '────────────────────────────────────────────────────────────',
+    '> [Pasted text #1 +702 lines]',
+    '────────────────────────────────────────────────────────────',
+    'Gemini Neon (High) │ Ctx:7%',
+  ].join('\n');
+  assert.equal(hasUnsubmittedDraft(pastedScreen, 'agy', '第一行\n第二行'), true);
+});
+
+test('isAgyAgentView / resolveAgyAgentViewKeys / dismissAgyAgentView handle both focus states', async () => {
+  const focusRightScreen = [
+    ' ◆ Agent View                                │ ◆ Sample Conversation',
+    '› ▾ Unread  8                                │   [NO_REPLY] 跳过',
+    '    Show more (29) · enter to expand         │ ────────────────────────────────────────────',
+    '                                             │ >',
+    '                                             │ ────────────────────────────────────────────',
+    ' ? all keys · alt+[ list                     │ Gemini Neon (High) │ Ctx:7%',
+  ].join('\n');
+  const focusLeftScreen = focusRightScreen.replace('alt+[ list', 'alt+] chat');
+  const normalScreen = [
+    '────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────',
+    'Gemini Neon (High) │ Ctx:7%',
+  ].join('\n');
+
+  assert.equal(isAgyAgentView(focusRightScreen), true);
+  assert.equal(isIdleScreen(focusRightScreen, 'agy'), false);
+  assert.deepEqual(resolveAgyAgentViewKeys(focusRightScreen), ['M-]']);
+
+  assert.equal(isAgyAgentView(focusLeftScreen), true);
+  assert.equal(isIdleScreen(focusLeftScreen, 'agy'), false);
+  assert.deepEqual(resolveAgyAgentViewKeys(focusLeftScreen), ['M-]', 'M-]']);
+
+  assert.equal(isAgyAgentView(normalScreen), false);
+  assert.equal(resolveAgyAgentViewKeys(normalScreen), null);
+
+  const busyAgentView = focusRightScreen.replace('   [NO_REPLY] 跳过', '  Thinking… (esc to cancel)');
+  const sentBusy = [];
+  assert.equal(await dismissAgyAgentView({ sendKey: async (_t, k) => sentBusy.push(k) }, '%1', busyAgentView, {}, { keyDelayMs: 0 }), false);
+  assert.deepEqual(sentBusy, []);
+
+  const sentKeys = [];
+  const state = {};
+  let now = 10_000;
+  const ok1 = await dismissAgyAgentView({ sendKey: async (_t, k) => sentKeys.push(k) }, '%1', focusLeftScreen, state, { now: () => now, retryMs: 1500, keyDelayMs: 0 });
+  assert.equal(ok1, true);
+  assert.deepEqual(sentKeys, ['M-]', 'M-]']);
+  // Throttled within retryMs
+  now += 500;
+  assert.equal(await dismissAgyAgentView({ sendKey: async (_t, k) => sentKeys.push(k) }, '%1', focusRightScreen, state, { now: () => now, retryMs: 1500, keyDelayMs: 0 }), false);
+  // Retries after retryMs
+  now += 1500;
+  assert.equal(await dismissAgyAgentView({ sendKey: async (_t, k) => sentKeys.push(k) }, '%1', focusRightScreen, state, { now: () => now, retryMs: 1500, keyDelayMs: 0 }), true);
+  assert.deepEqual(sentKeys, ['M-]', 'M-]', 'M-]']);
+  // Resets when back to normal screen
+  assert.equal(await dismissAgyAgentView({ sendKey: async (_t, k) => sentKeys.push(k) }, '%1', normalScreen, state, { now: () => now, retryMs: 1500, keyDelayMs: 0 }), false);
+  assert.equal(state.attempts, 0);
+});
+
+test('service: agy Router uses bracketedPaste and auto-exits Agent View when inbox has queued Weixin message', async () => {
+  const dir = mkdtempSync(join(tmpRoot, 'ls-agy-av-'));
+  const sock = join(dir, 'service.sock');
+  const fake = createFakeTmux();
+  const fakeWx = createFakeWeixinModules();
+  const agentViewScreen = [
+    ' ◆ Agent View                                │ ◆ Some Conversation',
+    '› ▾ Unread  1                                │ ────────────────────────────────────────────',
+    '                                             │ >',
+    '                                             │ ────────────────────────────────────────────',
+    ' ? all keys · alt+[ list                     │ Gemini Neon (High) │ Ctx:7%',
+  ].join('\n');
+  const normalIdleScreen = [
+    '────────────────────────────────────────────',
+    '>',
+    '────────────────────────────────────────────',
+    'Gemini Neon (High) │ Ctx:7%',
+  ].join('\n');
+
+  const svc = await startLightspaceService({
+    socketPath: sock,
+    tmux: fake.tmux,
+    weixinModules: fakeWx.modules,
+    configureAgy: false,
+    allowTestInject: true,
+    feedbackRetryMs: 50,
+    config: {
+      workspace: dir,
+      tmuxSession: 'ls-agy-av',
+      router: { client: 'agy', windowName: 'router' },
+      panel: { enabled: false },
+      weixin: { enabled: true },
+      projects: [],
+    },
+  });
+
+  try {
+    await svc.ensureRouterStarted();
+    const routerWin = [...fake.windows.values()].find(w => w.name === 'router');
+    assert.ok(routerWin);
+
+    // Put Router into Agent View while inbox is empty: service must NOT disturb user browsing.
+    routerWin.screen = agentViewScreen;
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(routerWin.sentKeys.includes('M-]'), false);
+
+    // Simulate closing Agent View on M-]
+    const origSendKey = fake.tmux.sendKey;
+    fake.tmux.sendKey = async (target, key) => {
+      await origSendKey(target, key);
+      if (key === 'M-]') routerWin.screen = normalIdleScreen;
+    };
+
+    // Enqueue a Weixin message containing Chinese quotes & inequality signs
+    const msg = '测试“引号”和 ≤15°C ≥3A 是否走粘贴模式';
+    await rpcCall('weixin_inject_test', { text: msg }, { socketPath: sock });
+
+    await waitFor(() => routerWin.pastedText.length > 0);
+    assert.ok(routerWin.sentKeys.includes('M-]'), 'expected M-] to close Agent View before injecting');
+    assert.ok(routerWin.pastedText[0].includes(msg), 'expected agy Router to inject via bracketedPaste');
+  } finally {
+    await svc.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('service: Claude Worker gets English standing preferences while agy keeps Chinese, and missing summaryEn is skipped until backfilled', async () => {
+  const dir = mkdtempSync(join(tmpRoot, 'ls-worker-en-'));
+  const sock = join(dir, 'service.sock');
+  const fake = createFakeTmux();
+  const fakeWx = createFakeWeixinModules();
+  const svc = await startLightspaceService({
+    socketPath: sock,
+    tmux: fake.tmux,
+    weixinModules: fakeWx.modules,
+    configureAgy: false,
+    disableTmuxFallback: true,
+    pollMs: 20,
+    config: {
+      workspace: dir,
+      tmuxSession: 'ls-worker-en',
+      maxWorkers: 2,
+      router: { client: 'agy', windowName: 'router' },
+      panel: { enabled: false },
+      weixin: { enabled: false },
+      workerLanguage: { claude: 'en', codex: 'en' },
+      projects: [
+        { id: 'proj-claude', cwd: dir, description: 'Claude project' },
+        { id: 'proj-agy', cwd: dir, description: 'Agy project' },
+      ],
+    },
+  });
+
+  try {
+    // D001 has summaryEn; D002 does not yet.
+    await rpcCall('decisions_add', {
+      rule: '修改完成后可直接构建、提交并上线，无需额外二次确认',
+      summaryEn: 'Build, commit, and deploy directly after making changes without extra confirmation.',
+      scope: 'global',
+      appliesTo: 'both',
+    }, { socketPath: sock });
+    await rpcCall('decisions_add', {
+      rule: '每个开发任务修改完成后，汇报时附上简明的测试指引',
+      scope: 'global',
+      appliesTo: 'both',
+    }, { socketPath: sock });
+
+    // 1. Claude Worker receives English header + D001 summaryEn ONLY (no Chinese D002 leaked)
+    await rpcCall('worker_send', {
+      project: 'proj-claude',
+      client: 'claude',
+      text: 'Fix the header layout and deploy the site.',
+    }, { socketPath: sock });
+    await waitFor(() => [...fake.windows.values()].some(w => w.name === 'w-proj-claude' && w.sentText.length > 0));
+    const claudeWin = [...fake.windows.values()].find(w => w.name === 'w-proj-claude');
+    const firstClaude = claudeWin.sentText.join('');
+    assert.match(firstClaude, /A few standing preferences to keep in mind:/);
+    assert.match(firstClaude, /Build, commit, and deploy directly/);
+    assert.doesNotMatch(firstClaude, /平时约定好的习惯|测试指引|二次确认/);
+    await rpcCall('worker_turn_done', { project: 'proj-claude', text: 'Done.' }, { socketPath: sock });
+
+    // 2. Backfill D002 summaryEn -> next task in SAME warm Claude window injects D002 without repeating D001
+    claudeWin.sentText.length = 0;
+    await rpcCall('decisions_update', {
+      id: 'D002',
+      summaryEn: 'Include concise test instructions when reporting completed dev tasks.',
+    }, { socketPath: sock });
+    await rpcCall('worker_send', {
+      project: 'proj-claude',
+      client: 'claude',
+      text: 'Update footer styling and deploy again.',
+    }, { socketPath: sock });
+    await waitFor(() => claudeWin.sentText.length > 0);
+    const secondClaude = claudeWin.sentText.join('');
+    assert.match(secondClaude, /A few standing preferences to keep in mind:/);
+    assert.match(secondClaude, /Include concise test instructions/);
+    assert.doesNotMatch(secondClaude, /Build, commit, and deploy directly/);
+    assert.doesNotMatch(secondClaude, /[\u4e00-\u9fff]/);
+    await rpcCall('worker_turn_done', { project: 'proj-claude', text: 'Done.' }, { socketPath: sock });
+
+    // 3. Non-English Worker (agy) keeps Chinese header and Chinese rule text unchanged
+    await rpcCall('worker_send', {
+      project: 'proj-agy',
+      client: 'agy',
+      text: '调整按钮样式并上线，顺便附测试指引',
+    }, { socketPath: sock });
+    await waitFor(() => [...fake.windows.values()].some(w => w.name === 'w-proj-agy' && w.sentText.length > 0));
+    const agyWin = [...fake.windows.values()].find(w => w.name === 'w-proj-agy');
+    const agySent = agyWin.sentText.join('');
+    assert.match(agySent, /另外补充几条相关的平时约定好的习惯：/);
+    assert.match(agySent, /修改完成后可直接构建、提交并上线/);
+    assert.doesNotMatch(agySent, /A few standing preferences to keep in mind:/);
+    await rpcCall('worker_turn_done', { project: 'proj-agy', text: '完成。' }, { socketPath: sock });
+
+    // 4. decisions_preview honors configured workerLanguage (codex overridden to 'en')
+    const codexPreview = await rpcCall('decisions_preview', {
+      project: 'proj-agy',
+      client: 'codex',
+      text: 'Update the service and deploy',
+    }, { socketPath: sock });
+    assert.equal(codexPreview.lang, 'en');
+    assert.match(codexPreview.text, /^A few standing preferences to keep in mind:/);
+  } finally {
+    await svc.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -15,7 +15,8 @@ import {
 } from './runtime.mjs';
 import { rpcCall } from './client.mjs';
 import { categoryLabel, createNotesStore } from './notes.mjs';
-import { appliesToLabel, createDecisionsStore, effectiveAppliesTo, effectiveTags, formatTidyReport, kindLabel } from './decisions.mjs';
+import { createClientUpdateManager } from './client-updates.mjs';
+import { appliesToLabel, createDecisionsStore, effectiveAppliesTo, effectiveTags, formatTidyReport, kindLabel, resolveWorkerLang } from './decisions.mjs';
 import { computeRoutePriors, createEventLog, formatPriors } from './events.mjs';
 import {
   createLocalWeixinStore,
@@ -448,6 +449,7 @@ export async function main(argv = process.argv.slice(2)) {
       '  lightspace instances       查看本机所有实例          lightspace init <名称> [--dir --workspace --tmux --default] 快速创建额外实例',
       '  lightspace quota [sub]     模型额度节奏（quota / set / reset / test）',
       '  lightspace schedules [sub] 定时任务（list / add-decisions-tidy / run / enable / disable / delete <id>）',
+      '  lightspace clients [sub]   CLI 客户端更新管理（status / update <client>）',
       '  lightspace notes [sub]     轻量笔记（add / edit / delete / archive / unarchive）',
       '  lightspace decisions [sub] 已拍板决定（list / add / update / delete / restore / tidy / log / preview）',
       '  lightspace why [任务ID]    溯源一次派发为何选这个模型；不带参数看已学到的路由先验',
@@ -567,6 +569,7 @@ export async function main(argv = process.argv.slice(2)) {
         workspace: wsDir,
         tmuxSession: session,
         maxWorkers: 3,
+        workerIdleTimeoutMs: 3600000,
         proxy: process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '',
         router: { client: 'agy', windowName: 'router', model: null, extraArgs: [] },
         panel: { enabled: true, windowName: 'panel', refreshMs: 1000 },
@@ -905,6 +908,7 @@ export async function main(argv = process.argv.slice(2)) {
       else if (a === '--replace' && rest[i + 1] !== undefined) opts.supersedes = rest[++i].split(',');
       else if (a === '--rule' && rest[i + 1] !== undefined) opts.rule = rest[++i];
       else if (a === '--summary' && rest[i + 1] !== undefined) opts.summary = rest[++i];
+      else if (a === '--summary-en' && rest[i + 1] !== undefined) opts.summaryEn = rest[++i];
       else if ((a === '--applies-to' || a === '--target') && rest[i + 1] !== undefined) opts.appliesTo = rest[++i];
       else if (a === '--tags' && rest[i + 1] !== undefined) opts.tags = rest[++i].split(',').map(s => s.trim()).filter(Boolean);
       else if (a === '--project' && rest[i + 1] !== undefined) opts.project = rest[++i];
@@ -925,7 +929,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (sub === 'add') {
       const rule = (opts.rule ?? opts.pos.join(' ')).trim();
-      if (!rule) throw new Error('用法：lightspace decisions add <规则> [--quote 原话] [--dont] [--scope 项目ID] [--applies-to router|worker|both] [--tags a,b] [--summary 短文案] [--pin] [--replace D001,D002]');
+      if (!rule) throw new Error('用法：lightspace decisions add <规则> [--quote 原话] [--dont] [--scope 项目ID] [--applies-to router|worker|both] [--tags a,b] [--summary 短文案] [--summary-en 英文文案] [--pin] [--replace D001,D002]');
       const payload = {
         rule,
         quote: opts.quote,
@@ -935,6 +939,7 @@ export async function main(argv = process.argv.slice(2)) {
         appliesTo: opts.appliesTo,
         tags: opts.tags,
         summary: opts.summary,
+        summaryEn: opts.summaryEn,
         pinned: opts.pinned,
         source: 'cli',
       };
@@ -944,7 +949,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (sub === 'update' || sub === 'edit') {
       const id = opts.pos[0];
-      if (!id) throw new Error('用法：lightspace decisions update <id> [--rule 规则] [--summary 短文案] [--applies-to router|worker|both] [--tags a,b] [--scope 项目ID] [--pin|--unpin]');
+      if (!id) throw new Error('用法：lightspace decisions update <id> [--rule 规则] [--summary 短文案] [--summary-en 英文文案] [--applies-to router|worker|both] [--tags a,b] [--scope 项目ID] [--pin|--unpin]');
       const payload = {
         id,
         ...(opts.rule !== undefined ? { rule: opts.rule } : {}),
@@ -954,6 +959,7 @@ export async function main(argv = process.argv.slice(2)) {
         ...(opts.appliesTo !== undefined ? { appliesTo: opts.appliesTo } : {}),
         ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
         ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+        ...(opts.summaryEn !== undefined ? { summaryEn: opts.summaryEn } : {}),
         ...(opts.pinned !== undefined ? { pinned: opts.pinned } : {}),
       };
       const res = running ? await rpcCall('decisions_update', payload) : store.update(id, payload);
@@ -1021,12 +1027,15 @@ export async function main(argv = process.argv.slice(2)) {
         ...(opts.taskType ? { taskType: opts.taskType } : {}),
         ...(opts.client ? { client: opts.client } : {}),
       };
-      const res = running ? await rpcCall('decisions_preview', payload) : store.selectForTask(payload);
+      const res = running
+        ? await rpcCall('decisions_preview', payload)
+        : store.selectForTask(payload, { lang: resolveWorkerLang(payload.client, loadConfig().workerLanguage) });
       if (opts.json) {
         console.log(JSON.stringify(res, null, 2));
         return;
       }
-      console.log(`项目=${project || '(global)'}  匹配=${res.matchedCount}  选中=${res.ids.length}${res.ids.length ? ` (${res.ids.join(', ')})` : ''}`);
+      const missingNote = res.missingSummaryEn?.length ? `  缺summaryEn=${res.missingSummaryEn.join(',')}` : '';
+      console.log(`项目=${project || '(global)'}  语言=${res.lang || '-'}  匹配=${res.matchedCount}  选中=${res.ids.length}${res.ids.length ? ` (${res.ids.join(', ')})` : ''}${missingNote}`);
       console.log(res.text || '（无相关决定，本次任务不会附带补充提示）');
       return;
     }
@@ -1172,6 +1181,57 @@ export async function main(argv = process.argv.slice(2)) {
       const nextStr = s.nextRunAt ? new Date(s.nextRunAt).toLocaleString('zh-CN', { timeZone: s.timezone, hour12: false }) : '—';
       const lastStr = s.lastStatus ? `${s.lastStatus}${s.lastError ? `: ${s.lastError}` : ''}` : '未执行';
       console.log(`- [${s.id}] [${flag}] ${s.name}  (${spec} ${s.timezone})  type=${s.action?.type}  下次=${nextStr}  上次=${lastStr}`);
+    }
+    return;
+  }
+
+  if (cmd === 'clients') {
+    const sub = rest[0] && !rest[0].startsWith('-') ? rest[0] : 'status';
+    const asJson = rest.includes('--json');
+    const running = await isRunning();
+    if (sub === 'update') {
+      const client = rest[1];
+      if (!client || client.startsWith('-')) {
+        throw new Error('用法：lightspace clients update <client> [--json]');
+      }
+      const res = running
+        ? await rpcCall('client_update_run', { client })
+        : await createClientUpdateManager({
+            getConfig: () => loadConfig(),
+            log: msg => { if (!asJson) console.log(msg); },
+          }).runUpdate(client, { trigger: 'manual' });
+      if (asJson) console.log(JSON.stringify(res, null, 2));
+      else if (res.ok) {
+        const dedup = res.deduplicated ? '（复用进行中的更新）' : '';
+        console.log(`客户端 ${client} 更新成功${dedup}（${((res.durationMs || 0) / 1000).toFixed(1)}s）`);
+        if (res.output) console.log(res.output);
+      } else {
+        console.error(`客户端 ${client} 更新失败：${res.error || `exit ${res.exitCode}`}`);
+      }
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    if (sub !== 'status') {
+      throw new Error(`未知 clients 子命令：${sub}（可选 status / update <client>）`);
+    }
+    const items = running
+      ? (await rpcCall('client_updates_status')).clients
+      : createClientUpdateManager({ getConfig: () => loadConfig() }).getStatus();
+    if (asJson) {
+      console.log(JSON.stringify({ clients: items }, null, 2));
+      return;
+    }
+    console.log('CLI 客户端更新配置与状态：');
+    for (const c of items) {
+      const toggle = c.command ? (c.enabled ? '自动更新:开' : '自动更新:关') : '未配置';
+      const cmdLabel = c.command ? `  cmd=${c.command}` : '';
+      const lastTime = c.lastFinishedAt ? new Date(c.lastFinishedAt).toLocaleString('zh-CN', { hour12: false }) : null;
+      const versionPart = c.lastFromVersion && c.lastToVersion ? ` ${c.lastFromVersion}→${c.lastToVersion}` : '';
+      const statusPart = c.updating
+        ? '更新中'
+        : `${c.lastStatus || 'idle'}${versionPart}${lastTime ? ` (${lastTime})` : ''}`;
+      const errPart = c.lastError ? `  错误=${c.lastError}` : '';
+      console.log(`- ${c.client}: [${toggle}]  状态=${statusPart}  timeout=${Math.round((c.timeoutMs || 0) / 1000)}s  fallback=${c.fallback}${cmdLabel}${errPart}`);
     }
     return;
   }

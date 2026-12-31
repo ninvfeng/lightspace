@@ -20,6 +20,7 @@ import {
   paths,
   privateDir,
   resolveModelPolicyPath,
+  resolveWorkerIdleTimeoutMs,
   ROOT,
   saveProjects,
   uid,
@@ -30,15 +31,44 @@ import { requireClientAdapter } from './clients.mjs';
 export const RELOAD_EXIT_CODE = 75;
 import { probeCapabilities } from './capabilities.mjs';
 import { createModelScheduler } from './model-scheduler.mjs';
+import { createClientUpdateManager } from './client-updates.mjs';
 import { createNotesStore } from './notes.mjs';
-import { createDecisionsStore, detectWorkerAsk, formatTidyReport } from './decisions.mjs';
+import { createDecisionsStore, detectWorkerAsk, formatTidyReport, resolveWorkerLang } from './decisions.mjs';
 import { computeRoutePriors, createEventLog } from './events.mjs';
-import { createTmux, dismissFeedbackPrompt, isFeedbackPrompt, isIdleScreen, parseAgyStatusBar, visibleScreen } from './tmux.mjs';
+import {
+  createTmux,
+  dismissAgyAgentView,
+  dismissFeedbackPrompt,
+  isAgyAgentView,
+  isFeedbackPrompt,
+  isIdleScreen,
+  parseAgyStatusBar,
+  visibleScreen,
+} from './tmux.mjs';
 import { createWeixinAdapter } from './weixin.mjs';
 import { createWorkerManager } from './worker-manager.mjs';
 import { createScheduleManager } from './schedules.mjs';
 import { createPluginRegistry } from './plugins.mjs';
 import { autoCompactPolicy, compactNotices, compactPromptIdle, contextFromScreen, createRouterContext } from './router-context.mjs';
+
+function buildRouterSendOpts(client, prompt) {
+  const len = String(prompt || '').length;
+  if (client === 'codex') {
+    return {
+      submit: true,
+      bracketedPaste: true,
+      submitDelayMs: 200 + Math.min(400, Math.floor(len / 40)),
+    };
+  }
+  if (client === 'agy') {
+    return {
+      submit: true,
+      bracketedPaste: true,
+      submitDelayMs: 60 + Math.min(440, Math.floor(len / 40)),
+    };
+  }
+  return { submit: true };
+}
 
 function buildRouterLaunch(cfg, socketPath, stateDir) {
   const client = cfg.router?.client || 'agy';
@@ -77,7 +107,8 @@ export function parseNewCommand(text) {
 
 export function parseWeixinCommand(text) {
   const clean = String(text ?? '').trim();
-  if (['压缩', '新对话'].includes(clean) || /^\/compact$/i.test(clean)) return { name: 'compact' };
+  if (clean === '压缩' || /^\/compact$/i.test(clean)) return { name: 'compact' };
+  if (clean === '新对话') return { name: 'new', rest: '' };
   if (/^\/help$/i.test(clean)) return { name: 'help' };
   const newCmd = parseNewCommand(clean);
   return newCmd ? { name: 'new', ...newCmd } : null;
@@ -85,8 +116,8 @@ export function parseWeixinCommand(text) {
 
 const WEIXIN_HELP_LINES = [
   'Light Space 微信命令',
-  '/compact、压缩、新对话：压缩当前对话上下文，不重开会话。',
-  '/new [消息]：重开 Router 对话，清除未投递的用户消息；可附带新对话的第一条消息。',
+  '/compact、压缩：压缩当前对话上下文，不重开会话。',
+  '/new [消息]、新对话：重开 Router 对话，清除未投递的用户消息；/new 可附带新对话的第一条消息。',
   '/note <内容>：笔记模式（也可用 /笔记 或 #笔记）；不带内容则查看笔记。',
   '/help：查看此菜单。',
 ];
@@ -321,9 +352,12 @@ export async function startLightspaceService(options = {}) {
       config = {
         ...config,
         maxWorkers: next.maxWorkers,
+        workerIdleTimeoutMs: next.workerIdleTimeoutMs,
         proxy: next.proxy,
         noProxy: next.noProxy,
         workerDefaults: next.workerDefaults,
+        workerLanguage: next.workerLanguage,
+        clientUpdates: next.clientUpdates,
         models: next.models,
         modelPolicyFile: next.modelPolicyFile,
         inlineModelPolicy: next.inlineModelPolicy,
@@ -334,6 +368,7 @@ export async function startLightspaceService(options = {}) {
         panel: { ...config.panel, ...(next.panel || {}) },
       };
       cachedCapabilities = null;
+      workerManager?.syncIdleTimer?.();
       if (!options.pluginRegistry) pluginRegistry = await loadPluginRegistry(config.plugins);
       if (existsSync(p.config)) configMtimeMs = statSync(p.config).mtimeMs;
       try {
@@ -345,6 +380,7 @@ export async function startLightspaceService(options = {}) {
         reloaded: true,
         projectsCount: (config.projects || []).length,
         maxWorkers: config.maxWorkers,
+        workerIdleTimeoutMs: resolveWorkerIdleTimeoutMs(config.workerIdleTimeoutMs),
         plugins: pluginRegistry.plugins.map(pl => pl.id),
       };
     } catch (err) {
@@ -430,6 +466,7 @@ export async function startLightspaceService(options = {}) {
   let routerReplyPending = 0;
   let pendingCompact = null;
   const routerFeedbackState = { attempts: 0, lastSentAt: 0 };
+  const routerAgentViewState = { attempts: 0, lastSentAt: 0 };
 
   function enqueue(item) {
     inbox.push({ id: uid().slice(0, 8), ts: Date.now(), ...item });
@@ -485,23 +522,31 @@ export async function startLightspaceService(options = {}) {
     getPriors: getRoutePriors,
   });
 
+  const clientUpdates = options.clientUpdates || createClientUpdateManager({
+    getConfig: () => config,
+    log,
+  });
+
   workerManager = createWorkerManager({
     tmux,
     getConfig: () => config,
     scheduler: modelScheduler,
+    clientUpdates,
     eventLog,
     configureCodex,
     getDecisionsPrompt: (project, taskContext) => decisionsStore.selectForTask(
       taskContext || { project },
-      { excludeKeys: taskContext?.excludeKeys },
+      { excludeKeys: taskContext?.excludeKeys, lang: resolveWorkerLang(taskContext?.client, config.workerLanguage) },
     ),
     socketPath,
     log,
+    isProtectedWindow: id => Boolean(id && (id === router.windowId || id === panel.windowId)),
     onRuntimeChange: () => persistRuntime(),
     startupTimeoutMs: options.workerStartupTimeoutMs,
     pollMs: options.pollMs,
     fallbackReadyMs: options.fallbackReadyMs,
     watchIntervalMs: options.watchIntervalMs,
+    idleCheckIntervalMs: options.idleCheckIntervalMs,
     nativeHookGraceMs: options.nativeHookGraceMs,
     fallbackGraceMs: options.fallbackGraceMs,
     noBusyMinMs: options.noBusyMinMs,
@@ -553,7 +598,7 @@ export async function startLightspaceService(options = {}) {
         ...findingLines,
         extra,
         '请按以下安全边界处理：',
-        '1. 对明显重复/同主题可合并或旧名称残留的条目，可用 space_decision（action=update 或 add+supersedes）合并精炼，务必保留原始语义与用户原话、标好 appliesTo（router/worker/both）与简短 summary；',
+        '1. 对明显重复/同主题可合并或旧名称残留的条目，可用 space_decision（action=update 或 add+supersedes）合并精炼，务必保留原始语义与用户原话、标好 appliesTo（router/worker/both）与简短 summary，worker/both 条目同时给英文 summaryEn；',
         '2. 严禁静默删除关键长期规则或你不确定的临时暂停规则；若存在需要用户拍板确认的冲突/过期暂停，整理完后简短汇总提醒用户；',
         '3. 若只是完成常规整理、无须打扰用户，请以 [NO_REPLY] 开头静默回复。',
       ].filter(Boolean).join('\n');
@@ -949,6 +994,24 @@ export async function startLightspaceService(options = {}) {
         routerFeedbackState.attempts = 0;
         routerFeedbackState.lastSentAt = 0;
       }
+      if (client === 'agy' && isAgyAgentView(screen)) {
+        if (inbox.length || pendingCompact || routerContext.active) {
+          const sent = await dismissAgyAgentView(tmux, router.paneId || target, screen, routerAgentViewState, {
+            now: routerNow,
+            retryMs: options.feedbackRetryMs ?? 1500,
+          });
+          if (sent) {
+            log('检测到 Router 处于 Agent View 分栏视图，已自动切回聊天视图');
+            setTimeout(() => { void flushInbox(); }, 250).unref?.();
+          }
+        }
+        idleAt = null;
+        return;
+      }
+      if (routerAgentViewState.attempts) {
+        routerAgentViewState.attempts = 0;
+        routerAgentViewState.lastSentAt = 0;
+      }
       const emptyEditor = compactPromptIdle(screen, client);
       const active = routerContext.active;
       const bar = contextFromScreen(screen, client, config.router);
@@ -1048,9 +1111,7 @@ export async function startLightspaceService(options = {}) {
       }
 
       try {
-        await tmux.sendText(router.paneId || target, prompt, router.client === 'codex'
-          ? { submit: true, bracketedPaste: true, submitDelayMs: 200 }
-          : { submit: true });
+        await tmux.sendText(router.paneId || target, prompt, buildRouterSendOpts(router.client, prompt));
         const delivered = new Set(batch);
         inbox = inbox.filter(item => !delivered.has(item));
         persistInbox();
@@ -1083,6 +1144,7 @@ export async function startLightspaceService(options = {}) {
         workspace: config.workspace,
         tmuxSession: config.tmuxSession,
         maxWorkers: Number(config.maxWorkers || 3),
+        workerIdleTimeoutMs: resolveWorkerIdleTimeoutMs(config.workerIdleTimeoutMs),
         socketPath,
       },
       panel: {
@@ -1104,6 +1166,7 @@ export async function startLightspaceService(options = {}) {
         ...routerContext.status(router.client),
       },
       workerDefaults: config.workerDefaults || { client: 'auto', model: null },
+      clientUpdates: clientUpdates.getStatus(),
       quota: modelScheduler.getQuotaSummary(),
       weixin: wx,
       inboxPending: inbox.length,
@@ -1146,6 +1209,8 @@ export async function startLightspaceService(options = {}) {
     }
     if (method === 'status_compact') {
       const full = await getOverview();
+      const activeUpdates = (full.clientUpdates || [])
+        .filter(u => u.command || u.updating || u.lastStatus === 'failed');
       return {
         weixin: { connected: full.weixin.connected, hasReplyTarget: full.weixin.hasReplyTarget },
         projects: full.projects.map(proj => ({ id: proj.id, cwd: proj.cwd, client: proj.client, model: proj.model })),
@@ -1153,6 +1218,15 @@ export async function startLightspaceService(options = {}) {
         recentTasks: full.tasks.slice(-5).map(t => ({ id: t.id, project: t.project, client: t.client, model: t.model, state: t.state })),
         notesCount: full.notesCount ?? 0,
         schedulesCount: full.schedulesCount ?? 0,
+        ...(activeUpdates.length ? {
+          clientUpdates: activeUpdates.map(u => ({
+            client: u.client,
+            enabled: u.enabled,
+            updating: u.updating,
+            lastStatus: u.lastStatus,
+            ...(u.lastError ? { lastError: u.lastError } : {}),
+          })),
+        } : {}),
         quota: (full.quota?.pools || []).map(p => ({
           pool: p.poolId,
           share: p.share,
@@ -1435,6 +1509,7 @@ export async function startLightspaceService(options = {}) {
         appliesTo: params.appliesTo,
         tags: params.tags,
         summary: params.summary,
+        summaryEn: params.summaryEn,
         pinned: params.pinned,
         source: params.source || 'router',
       });
@@ -1450,6 +1525,7 @@ export async function startLightspaceService(options = {}) {
         ...(params.appliesTo !== undefined ? { appliesTo: params.appliesTo } : {}),
         ...(params.tags !== undefined ? { tags: params.tags } : {}),
         ...(params.summary !== undefined ? { summary: params.summary } : {}),
+        ...(params.summaryEn !== undefined ? { summaryEn: params.summaryEn } : {}),
         ...(params.pinned !== undefined ? { pinned: params.pinned } : {}),
       });
       if (res.changed) log(`更新已拍板决定 ${res.decision.id}: ${res.decision.rule}`);
@@ -1491,6 +1567,7 @@ export async function startLightspaceService(options = {}) {
         maxItems: params.maxItems,
         maxChars: params.maxChars,
         maxItemChars: params.maxItemChars,
+        lang: params.lang || resolveWorkerLang(params.client, config.workerLanguage),
       });
     }
     if (method === 'decisions_prompt') return { text: decisionsStore.formatForPrompt({ scopes: params.scopes || [] }) };
@@ -1535,6 +1612,15 @@ export async function startLightspaceService(options = {}) {
 
     // Model quota & dynamic scheduler controls
     if (method === 'quota_status') return modelScheduler.getQuotaSummary();
+    if (method === 'client_updates_status') return { clients: clientUpdates.getStatus() };
+    if (method === 'client_update_run') {
+      if (!params.client) throw new Error('client_update_run 需要提供 client');
+      return clientUpdates.runUpdate(params.client, {
+        trigger: 'manual',
+        fromVersion: params.fromVersion || null,
+        toVersion: params.toVersion || null,
+      });
+    }
     if (method === 'quota_set') {
       return modelScheduler.setPoolWindowUsage(params.pool, params.window, params.used, {
         resetInMs: params.resetInMs,

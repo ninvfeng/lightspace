@@ -27,6 +27,50 @@ export const DEFAULT_WORKER_PROMPT_LIMITS = {
   maxItemChars: 96,
 };
 
+// 英文表达同样的内容需要约 2.5 倍字符，沿用中文预算会把条目截得过碎
+export const ENGLISH_WORKER_PROMPT_LIMITS = {
+  maxItems: 4,
+  maxChars: 800,
+  maxItemChars: 240,
+};
+
+export const DEFAULT_WORKER_LANGUAGE = { claude: 'en' };
+
+const WORKER_PROMPT_HEADERS = {
+  zh: '另外补充几条相关的平时约定好的习惯：',
+  en: 'A few standing preferences to keep in mind:',
+};
+
+const CJK_RE = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/g;
+
+const cjkCount = text => String(text || '').match(CJK_RE)?.length || 0;
+
+// summaryEn 允许引用少量中文专名/界面原文（如产品名），但整段中文视为缺失
+function usableSummaryEn(decision) {
+  const text = normalizeSummaryEn(decision?.summaryEn);
+  return text && cjkCount(text) <= text.length * 0.25 ? text : '';
+}
+
+// 发给英文 Worker 的文案：summaryEn → 本身就是英文的 summary/rule → 空串（宁缺勿漏中文）
+export function englishDecisionText(decision = {}) {
+  return usableSummaryEn(decision)
+    || [decision.summary, decision.rule]
+      .map(t => String(t || '').replace(/\s+/g, ' ').trim())
+      .find(t => t && !cjkCount(t))
+    || '';
+}
+
+export function resolveWorkerLang(client, workerLanguage) {
+  const map = { ...DEFAULT_WORKER_LANGUAGE, ...(workerLanguage || {}) };
+  const lang = map[String(client || '').trim().toLowerCase()] ?? map.default;
+  return String(lang || '').trim().toLowerCase().startsWith('en') ? 'en' : 'zh';
+}
+
+function formatWorkerBlock(selected, lang) {
+  if (!selected.length) return '';
+  return [WORKER_PROMPT_HEADERS[lang], ...selected.map(item => `- ${item.text}`)].join('\n');
+}
+
 export function normalizeKind(raw) {
   const k = String(raw ?? '').trim().toLowerCase();
   if (['dont', "don't", 'no', 'reject', '不做', '不做的事', '拒绝'].includes(k)) return 'dont';
@@ -75,6 +119,17 @@ export function normalizeTags(raw) {
 export function normalizeSummary(raw) {
   const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
   return s ? s.slice(0, 100) : '';
+}
+
+export function normalizeSummaryEn(raw) {
+  return trimAtWord(String(raw ?? '').replace(/\s+/g, ' ').trim(), ENGLISH_WORKER_PROMPT_LIMITS.maxItemChars);
+}
+
+function trimAtWord(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const slice = text.slice(0, maxChars - 1);
+  const cut = slice.lastIndexOf(' ');
+  return `${(cut > maxChars * 0.55 ? slice.slice(0, cut) : slice).trim()}…`;
 }
 
 function fmtDate(ts) {
@@ -207,6 +262,38 @@ const STOPWORDS = new Set([
   '任务', '项目', '规则', '决定', '习惯', '顺手', '遵循', '注意',
 ]);
 
+// 仅用于匹配英文任务正文；不参与决定自动打标签，避免改变既有中文行为
+const EN_TASK_CUES = {
+  deploy: /\b(deploy(ed|ment|ing)?|ship(ping)?|release[sd]?|publish(ed|ing)?|rebuild|restart|roll ?out|go[- ]live)\b/i,
+  docker: /\b(containers?|docker ?files?)\b/i,
+  testing: /\b(tests?|testing|verify|verification|regression|urls?)\b/i,
+  browser: /\b(browsers?|web ?forms?|scrap(e|ing)|taobao|jlcpcb)\b/i,
+  wechat: /\b(we ?chat|weixin|official account)\b/i,
+  web: /\b(web ?(site|page)s?|home ?page|detail page|archive|front[- ]?end|pages?|buttons?|modals?|pop-?ups?|components?|domain)\b/i,
+  poster: /\b(posters?|qr ?codes?|cover image|long image)\b/i,
+  news: /\b(news|morning (report|brief)|daily (brief|digest)|trending)\b/i,
+  firmware: /\b(battery|embedded|power consumption)\b/i,
+  security: /\b(secrets?|credentials?|passwords?|permissions?|api keys?|paid services?)\b/i,
+  git: /\b(commit(ted|s)?|push(ed)?|merge[sd]?|pull request)\b/i,
+  cron: /\b(scheduled?|cron|reminders?)\b/i,
+};
+
+const EN_STOPWORDS = new Set((
+  'an to of in on or is are be it as at by do no when then after before without keep always never prefer ' +
+  'task tasks project projects change changes code new add update fix make run most any each every can may ' +
+  'should must you your their its also still than more less other via per file files done finished report ' +
+  'work directly need needed first one please we our let go check show look if so up out'
+).split(' '));
+
+const EN_READ_ONLY_CUE_RE = /\b(check|show|list|look (at|up|into)|status|logs?|investigate|search|summari[sz]e|confirm|what|why|which)\b/i;
+const EN_WRITE_ACTION_CUE_RE = /\b(fix|add|implement|update|change|modify|edit|refactor|remove|delete|deploy|release|publish|create|write|build|improve|adjust|rename|migrate|replace|merge|commit|push|design|configure|upgrade|redesign|tweak|polish)\b/i;
+// "go ahead" / "go-live" 之类的口语不是 Go 语言
+const EN_GO_IDIOM_RE = /\b(go[ -](ahead|live|back|through|over|to|on)|let'?s go)\b/gi;
+
+function isEnglishText(text) {
+  return /[a-z]{2}/i.test(text) && cjkCount(text) <= String(text).length * 0.1;
+}
+
 function extractKeywords(text) {
   const clean = String(text || '').toLowerCase();
   const tokens = new Set();
@@ -244,26 +331,33 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
   const taskType = String(task?.taskType || '').trim().toLowerCase();
   const client = String(task?.client || '').trim().toLowerCase();
   const projectDesc = String(task?.projectDescription || '').trim();
+  const lang = options.lang || task?.lang || resolveWorkerLang(client);
+  const limits = lang === 'en' ? ENGLISH_WORKER_PROMPT_LIMITS : DEFAULT_WORKER_PROMPT_LIMITS;
+  const englishTask = isEnglishText(taskText);
+  const matchEnglish = lang === 'en' || englishTask;
 
-  const maxItems = Math.max(1, Number(options.maxItems ?? DEFAULT_WORKER_PROMPT_LIMITS.maxItems));
-  const maxChars = Math.max(80, Number(options.maxChars ?? DEFAULT_WORKER_PROMPT_LIMITS.maxChars));
-  const maxItemChars = Math.max(36, Number(options.maxItemChars ?? DEFAULT_WORKER_PROMPT_LIMITS.maxItemChars));
+  const maxItems = Math.max(1, Number(options.maxItems ?? limits.maxItems));
+  const maxChars = Math.max(80, Number(options.maxChars ?? limits.maxChars));
+  const maxItemChars = Math.max(36, Number(options.maxItemChars ?? limits.maxItemChars));
   const excludeKeys = options.excludeKeys instanceof Set
     ? options.excludeKeys
     : new Set(Array.isArray(options.excludeKeys) ? options.excludeKeys : []);
 
   const hasTaskText = taskText.length > 0;
   const isReadOnlyQuery = hasTaskText
-    && (taskType === 'light' || READ_ONLY_CUE_RE.test(taskText))
-    && !WRITE_ACTION_CUE_RE.test(taskText);
+    && (taskType === 'light' || READ_ONLY_CUE_RE.test(taskText) || (englishTask && EN_READ_ONLY_CUE_RE.test(taskText)))
+    && !WRITE_ACTION_CUE_RE.test(taskText)
+    && !(englishTask && EN_WRITE_ACTION_CUE_RE.test(taskText));
 
+  const goTopicText = englishTask ? taskText.replace(EN_GO_IDIOM_RE, ' ') : taskText;
   const taskTags = new Set();
   for (const topic of DOMAIN_TOPICS) {
-    if (topic.re.test(taskText)) taskTags.add(topic.tag);
+    const textForTopic = topic.tag === 'go' ? goTopicText : taskText;
+    if (topic.re.test(textForTopic) || (englishTask && EN_TASK_CUES[topic.tag]?.test(taskText))) taskTags.add(topic.tag);
   }
   // 仅当任务本身涉及部署/构建/后端开发时，才借助项目简介补全技术栈标签（如 Go/Docker），避免只读查询被项目简介误命中
   const stackContext = `${project || ''} ${projectDesc}`.trim();
-  if (!isReadOnlyQuery && (taskTags.has('deploy') || /(部署|构建|上线|容器|镜像|后端|接口|服务)/i.test(taskText))) {
+  if (!isReadOnlyQuery && (taskTags.has('deploy') || /(部署|构建|上线|容器|镜像|后端|接口|服务)/i.test(taskText) || (englishTask && /\b(back-?end|api|server|service)\b/i.test(taskText)))) {
     for (const stackTag of ['go', 'docker']) {
       const topic = DOMAIN_TOPICS.find(t => t.tag === stackTag);
       if (topic && topic.re.test(stackContext)) taskTags.add(stackTag);
@@ -295,6 +389,11 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
     // 规则与任务文本的直接关键词重合（仅把非内置自定义标签并入关键词，避免内置标签名如 git/web 误撞）
     const customTags = dTags.filter(t => !BUILTIN_TOPIC_SET.has(t));
     const dKeywords = extractKeywords(`${d.summary || ''} ${d.rule} ${customTags.join(' ')}`);
+    if (matchEnglish) {
+      for (const kw of extractKeywords(`${d.summaryEn || ''}`)) {
+        if (!EN_STOPWORDS.has(kw)) dKeywords.add(kw);
+      }
+    }
     let directHits = 0;
     for (const kw of dKeywords) {
       if (taskKeywords.has(kw)) directHits++;
@@ -309,7 +408,7 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
     if (hasTaskText && dNarrowTags.length > 0) {
       if (matchedNarrowTags.length === 0 && directHits < 2) continue;
       // 特殊组合：同时标记了 go（如 Go 站点部署），任务或（部署时的）项目上下文必须确实涉及 go
-      if (dNarrowTags.includes('go') && !taskTags.has('go') && !/\bgo\b|golang/i.test(taskText)) continue;
+      if (dNarrowTags.includes('go') && !taskTags.has('go') && !/\bgo\b|golang/i.test(goTopicText)) continue;
       // 含强产物/渠道主标签（如海报/公众号/固件/浏览器）且未命中该主标签，同时无任何直接关键词重合时，跳过附带提及误命中
       const unmatchedPrimary = dNarrowTags.filter(t => PRIMARY_NARROW_SET.has(t) && !taskTags.has(t));
       if (unmatchedPrimary.length > 0 && directHits === 0) continue;
@@ -330,8 +429,8 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
       }
     }
 
-    // 全局规则显式点名当前项目（如「包括 pinmark 在内...」）
-    if (project && d.scope === 'global' && d.rule.toLowerCase().includes(project.toLowerCase())) {
+    // 全局规则显式点名当前项目（如「包括 demoapp 在内...」）；只读查询不注入
+    if (!isReadOnlyQuery && project && d.scope === 'global' && d.rule.toLowerCase().includes(project.toLowerCase())) {
       score += 6;
     }
 
@@ -360,7 +459,9 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
       score,
       versionKey,
       alreadyInjected: excludeKeys.has(versionKey),
-      text: normalizeSummary(d.summary) || compactRuleText(d.rule, maxItemChars),
+      text: lang === 'en'
+        ? trimAtWord(englishDecisionText(d), maxItemChars)
+        : normalizeSummary(d.summary) || compactRuleText(d.rule, maxItemChars),
     });
   }
 
@@ -374,9 +475,15 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
   // 先在完整 Top-K 内做预算筛选，再跳过本热窗口已注入过的同版本条目
   const selected = [];
   let usedChars = 0;
+  const missingSummaryEn = [];
   for (const item of scored) {
     if (selected.length >= maxItems) break;
     if (item.alreadyInjected) continue;
+    // 缺英文文案：不占预算、不记为已注入，补齐后即可正常附带
+    if (!item.text) {
+      missingSummaryEn.push(item.id);
+      continue;
+    }
     const lineLen = item.text.length + 3; // "- " + "\n"
     if (selected.length > 0 && usedChars + lineLen > maxChars) continue;
     selected.push(item);
@@ -388,6 +495,8 @@ export function selectDecisionsForTask(decisions, task = {}, options = {}) {
     matchedCount: scored.length,
     skippedAlreadyInjected: scored.filter(s => s.alreadyInjected).map(s => s.id),
     totalChars: usedChars,
+    lang,
+    missingSummaryEn,
   };
 }
 
@@ -558,7 +667,7 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
   }
 
   // supersedes：被顶替的旧决定 ID（可为数组）。作用域已满且未指定 supersedes 时拒绝写入。
-  function add({ rule, quote = '', kind = 'do', scope = 'global', supersedes, source = 'router', appliesTo, tags, summary, pinned } = {}) {
+  function add({ rule, quote = '', kind = 'do', scope = 'global', supersedes, source = 'router', appliesTo, tags, summary, summaryEn, pinned } = {}) {
     const cleanRule = String(rule ?? '').replace(/\s+/g, ' ').trim();
     if (!cleanRule) throw new Error('决定内容(rule)不能为空');
     const cleanScope = normalizeScope(scope);
@@ -578,6 +687,7 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
     const resolvedTags = normalizeTags(tags);
     const finalTags = resolvedTags.length ? resolvedTags : inferDecisionTags({ rule: cleanRule });
     const cleanSummary = normalizeSummary(summary);
+    const cleanSummaryEn = normalizeSummaryEn(summaryEn);
     const decision = {
       id: `D${String(nextSeq++).padStart(3, '0')}`,
       kind: cleanKind,
@@ -586,6 +696,7 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
       ...(finalTags.length ? { tags: finalTags } : {}),
       rule: cleanRule.slice(0, 200),
       ...(cleanSummary ? { summary: cleanSummary } : {}),
+      ...(cleanSummaryEn ? { summaryEn: cleanSummaryEn } : {}),
       quote: String(quote ?? '').trim().slice(0, 300),
       ...(pinned ? { pinned: true } : {}),
       source: String(source || 'router'),
@@ -614,6 +725,8 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
       if (!cleanRule) throw new Error('决定内容(rule)不能为空');
       if (cleanRule.slice(0, 200) !== d.rule) {
         d.rule = cleanRule.slice(0, 200);
+        // 规则变了旧译文即过时；本次未给新 summaryEn 就清掉，交由 tidy 提示补齐
+        if (patch.summaryEn === undefined) delete d.summaryEn;
         changed = true;
       }
     }
@@ -656,6 +769,14 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
       if (nextSummary !== (d.summary || '')) {
         if (nextSummary) d.summary = nextSummary;
         else delete d.summary;
+        changed = true;
+      }
+    }
+    if (patch.summaryEn !== undefined) {
+      const nextSummaryEn = normalizeSummaryEn(patch.summaryEn);
+      if (nextSummaryEn !== (d.summaryEn || '')) {
+        if (nextSummaryEn) d.summaryEn = nextSummaryEn;
+        else delete d.summaryEn;
         changed = true;
       }
     }
@@ -794,6 +915,15 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
     }
 
     const staleMs = Math.max(1, Number(staleTempDays) || 14) * 86_400_000;
+
+    const untranslated = remaining.filter(d => effectiveAppliesTo(d) !== 'router' && !englishDecisionText(d)).map(d => d.id);
+    if (untranslated.length) {
+      findings.push({
+        type: 'missing_summary_en',
+        ids: untranslated,
+        message: `${untranslated.join('/')} 缺少 summaryEn，英文 Worker（Claude）不会收到；请用 space_decision(action=update) 补充`,
+      });
+    }
     for (const [scope, items] of byScope.entries()) {
       const scopeLabel = scope === 'global' ? '全局' : scope;
 
@@ -807,7 +937,7 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
         });
       }
 
-      // 4b. 更名残留检测（如 D029 将「轻兔晨报」更名为「科技轻早报」，其余旧条仍含旧称）
+      // 4b. 更名残留检测（如 D029 将「旧名」更名为「新名」，其余旧条仍含旧称）
       const renames = [];
       for (const d of items) {
         const m = RENAME_RULE_RE.exec(d.rule);
@@ -927,22 +1057,18 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
 
   // 生成注入给 Agent 的紧凑文本；scopes 为空数组时表示全部。
   // natural=true 用于发给 Worker：按任务定向筛选高相关条目 + 限制条数与字数；无相关条目时返回空串。
-  function formatForPrompt({ scopes = [], natural = false, task = null, maxItems, maxChars, maxItemChars, excludeKeys } = {}) {
+  function formatForPrompt({ scopes = [], natural = false, task = null, lang, maxItems, maxChars, maxItemChars, excludeKeys } = {}) {
     if (natural) {
       const targetTask = task || (scopes.length ? { project: scopes.find(s => normalizeScope(s) !== 'global') || null } : {});
-      const { selected } = selectDecisionsForTask(active, targetTask, {
+      const { selected, lang: usedLang } = selectDecisionsForTask(active, targetTask, {
         scopes,
+        lang,
         maxItems,
         maxChars,
         maxItemChars,
         excludeKeys,
       });
-      if (!selected.length) return '';
-      const lines = ['另外补充几条相关的平时约定好的习惯：'];
-      for (const item of selected) {
-        lines.push(`- ${item.text}`);
-      }
-      return lines.join('\n');
+      return formatWorkerBlock(selected, usedLang);
     }
 
     const wanted = scopes.length ? new Set(scopes.map(normalizeScope)) : null;
@@ -962,9 +1088,7 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
 
   function selectForTask(task = {}, options = {}) {
     const result = selectDecisionsForTask(active, task, options);
-    const text = result.selected.length
-      ? ['另外补充几条相关的平时约定好的习惯：', ...result.selected.map(item => `- ${item.text}`)].join('\n')
-      : '';
+    const text = formatWorkerBlock(result.selected, result.lang);
     return {
       rev,
       text,
@@ -973,6 +1097,8 @@ export function createDecisionsStore({ filePath = paths().decisions, now = () =>
       versionKeys: result.selected.map(item => item.versionKey),
       matchedCount: result.matchedCount,
       skippedAlreadyInjected: result.skippedAlreadyInjected,
+      lang: result.lang,
+      missingSummaryEn: result.missingSummaryEn,
     };
   }
 
