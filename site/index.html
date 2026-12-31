@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080b11">
-  <title>Light Space（轻空间）— 一个简单入口，完成大部分工作</title>
-  <meta name="description" content="对一个主 Agent 说话——在微信 ClawBot 里或终端里，它替你把任务派给各项目的 Worker，做完结果自动回来。复用你已有的 Claude Code / Codex / Antigravity / CodeBuddy / Pi 订阅，开源、本地运行、零依赖。">
+  <title>Light Space（轻空间）— 微信里说一句话，电脑上的 AI 替你干活</title>
+  <meta name="description" content="在微信里说一句话，电脑上的 AI 就去干活，做完把结果发回来。直接用你已经买好的 Claude Code、Codex 等 AI 订阅，不用另付 API 费。免费开源。">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -16,198 +16,105 @@
   <header class="nav">
     <div class="container nav-inner">
       <a class="brand" href="./">
-        <img src="./favicon.svg" alt="Light Space">
+        <img src="./favicon.svg" alt="">
         <span>Light Space</span>
         <span class="brand-tag">轻空间</span>
       </a>
       <nav class="nav-links">
-        <a href="#why">核心能力</a>
-        <a href="#quickstart" class="keep-mobile">快速开始</a>
-        <a href="./architecture.html" class="keep-mobile">架构与理念</a>
+        <a href="./features.html" class="keep-mobile">功能</a>
+        <a href="./architecture.html" class="keep-mobile">原理</a>
         <a href="https://github.com/ninvfeng/lightspace" class="keep-mobile" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <section class="hero">
+    <section class="hero home-hero">
       <div class="container hero-grid">
         <div>
-          <div class="pill">
-            <span class="pill-dot"></span>
-            <span>开源 · 本地运行 · 复用你已有的 AI CLI 订阅</span>
-          </div>
-          <h1>一个简单入口，<br><span class="gradient-text">完成大部分工作</span></h1>
+          <h1>微信里说一句话，<br><span class="gradient-text">电脑上的 AI 替你干活</span></h1>
           <p class="hero-desc">
-            对一个主 Agent 说话——在微信 ClawBot 里，或在终端里。
-            它替你判断是自己回答，还是派给某个项目的 Worker；做完了，结果自动回到你身边。
+            轻空间是你的 AI 大管家。你交代事情，它安排电脑上的 AI 去做，做完把结果发回微信。
           </p>
 
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="#quickstart">三步上手</a>
-            <a class="btn btn-ghost" href="./architecture.html">架构与设计理念</a>
-          </div>
-
-          <div class="cmd-chip cmd-full">
-            <span>$</span>
-            <code>curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash</code>
-            <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash">复制</button>
-          </div>
-
-          <div class="hero-meta">
-            <span>Claude Code</span><span>·</span><span>Codex</span><span>·</span><span>Antigravity</span><span>·</span><span>CodeBuddy</span><span>·</span><span>Pi</span>
-          </div>
+          <ol class="start" id="start" aria-label="三步上手">
+            <li>
+              <h2>安装</h2>
+              <p>在电脑终端里粘贴这一行，缺什么它会告诉你。</p>
+              <div class="code-block code-inline"><button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash">复制</button>curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash</div>
+            </li>
+            <li>
+              <h2>绑定微信</h2>
+              <p>装完自动进入设置：选好 AI，用微信扫一扫。也可以手动打开：</p>
+              <div class="code-block code-inline"><button class="copy-btn" type="button" data-copy="lightspace setup">复制</button>lightspace setup</div>
+            </li>
+            <li>
+              <h2>发一句话</h2>
+              <p>打开微信里的 ClawBot，说「你好，你能帮我做什么？」</p>
+            </li>
+          </ol>
+          <p class="start-note">电脑上要有一个已登录的 AI 工具，比如 Claude Code 或 Codex。<a href="https://github.com/ninvfeng/lightspace/blob/main/docs/getting-started.md" target="_blank" rel="noopener">详细步骤</a></p>
         </div>
 
-        <div class="demo-window" aria-label="Light Space 交互演示">
+        <div class="demo-window phone" aria-label="微信对话演示">
           <div class="demo-bar">
-            <div class="dots"><span></span><span></span><span></span></div>
+            <strong>ClawBot</strong>
             <div class="demo-tabs">
-              <button class="demo-tab active" type="button" data-tab="weixin">微信派活</button>
-              <button class="demo-tab" type="button" data-tab="setup">一步初始化</button>
-              <button class="demo-tab" type="button" data-tab="panel">工作台</button>
+              <button class="demo-tab active" type="button" data-tab="fix">修个问题</button>
+              <button class="demo-tab" type="button" data-tab="multi">同时办几件</button>
+              <button class="demo-tab" type="button" data-tab="daily">每天提醒</button>
             </div>
           </div>
-          <div class="demo-body">
-            <div class="demo-pane active" id="pane-weixin"><span class="c-dim">[微信 · ClawBot]</span>
-<span class="c-accent">你：</span>app 的登录测试挂了，帮我修好跑绿
-
-<span class="c-green">主 Agent：</span>收到，已派给 <span class="c-purple">app</span> Worker
-（模型 claude/opus，任务 T018），完成后告诉你。
-
-<span class="c-dim">… Worker 在独立 tmux 窗口里排查、修复、跑测试 …</span>
-
-<span class="c-green">主 Agent：</span><span class="c-green">✓ app 测试已全部通过（42 passed）</span>
-· 原因：时区解析在 UTC 环境下偏移 8 小时
-· 修改：src/date.ts、tests/date.test.ts
-<span class="c-dim">派发模型：claude/opus</span></div>
-
-            <div class="demo-pane" id="pane-setup"><span class="c-accent">$ lightspace setup</span>
-
-<span class="c-green">Step 1/4 · 检查环境</span>
-  ✓ Node.js v24   ✓ tmux 3.5
-  ✓ claude     已登录  [Router/Worker]
-  ✓ codebuddy  已登录  [Worker]
-  · agy        未安装
-
-<span class="c-green">Step 2/4 · 选择主 Agent 与 Worker</span>
-  主 Agent 使用哪个 CLI [claude]: <span class="c-accent">↵</span>
-
-<span class="c-green">Step 3/4 · 绑定微信 ClawBot</span>
-  现在扫码绑定微信吗？(Y/n): <span class="c-accent">↵</span>
-  <span class="c-dim">█▀▀▀▀▀█ ▄▀▄ █▀▀▀▀▀█</span>   ✓ 绑定成功
-
-<span class="c-green">Step 4/4 · 启动</span>
-  ✓ 去微信给 ClawBot 发一句「你好」吧</div>
-
-            <div class="demo-pane demo-pane-pre" id="pane-panel"><span class="c-accent">┌ Light Space [main] ──────────────────────────┐</span>
-│ <span class="c-green">● 主 Agent</span>  claude  就绪 · 空闲   上下文 24k   │
-│ <span class="c-green">● 微信</span>      已连接 · 待投递 0                │
-├──────────────────────────────────────────────┤
-│ <span class="c-yellow">Worker (2/3)</span>                                 │
-│  ▸ <span class="c-accent">w-app</span>    claude/opus      运行中 · 42s    │
-│  ▸ <span class="c-purple">w-site</span>   codebuddy        空闲 · 热复用   │
-├──────────────────────────────────────────────┤
-│ <span class="c-green">额度节奏</span>                                     │
-│  claude    ███░░░░░░░ 30%  健康               │
-│  codebuddy ████░░░░░░ 40%  临近重置 · 多用    │
-<span class="c-accent">└ 1 概览  2 笔记  3 定时任务  Enter 切入窗口 ─┘</span></div>
+          <div class="chat">
+              <div class="demo-pane active" id="pane-fix">
+                <div class="msg me">网站登录不上了，帮我看看，修好告诉我</div>
+                <div class="msg ai">好，已经安排帮手去查了，修好马上跟你说。</div>
+                <div class="msg-time">12 分钟后</div>
+                <div class="msg ai">修好了，现在可以正常登录。<br><br>原因是登录时间算错了 8 小时。我改了 1 处，又试了几遍，都没问题。<br><br>这次用的是 Claude。</div>
+                <div class="msg me">太好了</div>
+              </div>
+              <div class="demo-pane" id="pane-multi">
+                <div class="msg me">官网标题换成「夏季新品上线」，再把报表的导出功能修一下</div>
+                <div class="msg ai">两件事一起开工。官网和报表各安排了一个帮手。</div>
+                <div class="msg-time">5 分钟后</div>
+                <div class="msg ai">官网标题换好了。</div>
+                <div class="msg-time">20 分钟后</div>
+                <div class="msg ai">报表导出也修好了，试着导出了一份，数据是全的。</div>
+              </div>
+              <div class="demo-pane" id="pane-daily">
+                <div class="msg me">每天早上 8 点，告诉我昨天项目有什么变化</div>
+                <div class="msg ai">设好了，明天早上 8 点开始。</div>
+                <div class="msg-time">第二天 08:00</div>
+                <div class="msg ai">早上好，昨天有两处变化：<br><br>1. 官网换了新标题<br>2. 报表可以导出了</div>
+                <div class="msg me">以后改完先给我看，别直接上线</div>
+                <div class="msg ai">记住了，以后都先给你看。</div>
+              </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="why">
+    <section class="values">
       <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">Why Light Space</div>
-          <h2>你只需要记住一件事：有事就跟它说</h2>
-          <p>其余的——选哪个项目、用哪个模型、什么时候汇报——交给主 Agent。</p>
-        </div>
-
         <div class="features-grid features-4">
           <div class="feat-card">
-            <div class="feat-icon">①</div>
-            <h3>一个入口</h3>
-            <p>微信、终端、定时任务、Worker 回报，全部进入同一个持久化队列，由同一个主 Agent 统一处理。</p>
+            <h3>不用另付 API 费</h3>
+            <p>直接用你已经买好的 AI 订阅，Claude Code、Codex 等都行。</p>
           </div>
           <div class="feat-card">
-            <div class="feat-icon">②</div>
-            <h3>微信 ClawBot 随手派活</h3>
-            <p>扫码绑定一次，出门在外也能让电脑干活；完成后把结果和所用模型推回微信，纯文本排版，手机上直接看。</p>
+            <h3>几个项目一起推进</h3>
+            <p>每个项目有自己的帮手，同时干活，互不打扰。</p>
           </div>
           <div class="feat-card">
-            <div class="feat-icon">③</div>
-            <h3>多项目 · 多 CLI 协作</h3>
-            <p>每个项目一个 Worker 窗口，同项目串行、跨项目并行；按任务类型与订阅额度自动选模型，空闲窗口自动回收。</p>
+            <h3>自动挑合适的 AI</h3>
+            <p>难的活交给强的，小活交给省的，也会看各家额度还剩多少。</p>
           </div>
           <div class="feat-card">
-            <div class="feat-icon">④</div>
-            <h3>记得你拍过的板</h3>
-            <p>你明确定下的规则会存下来，只在相关任务里附给 Worker；还可以开启每日自动整理，找重复、查冲突。</p>
+            <h3>记住你定过的规矩</h3>
+            <p>说过一次「以后都这样」，下次遇到相关的事就照办。</p>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section id="quickstart">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">Quickstart</div>
-          <h2>三步上手</h2>
-          <p>零 npm 依赖、本地运行。需要 Node.js ≥ 24、tmux，以及至少一个已登录的 AI CLI。</p>
-        </div>
-
-        <div class="steps-grid steps-3">
-          <article class="step-card">
-            <span class="step-num">01 · 安装</span>
-            <h3>一行命令</h3>
-            <p>检查依赖，把 <code>lightspace</code> 装进 <code>~/.local/bin</code>，无需 sudo。</p>
-            <div class="code-block code-inline"><button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash">复制</button>curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash</div>
-          </article>
-          <article class="step-card">
-            <span class="step-num">02 · 初始化</span>
-            <h3>检 CLI · 绑微信</h3>
-            <p>自动发现本机 CLI 与登录状态，选好主 Agent，终端里扫码绑定微信 ClawBot。</p>
-            <div class="code-block code-inline"><button class="copy-btn" type="button" data-copy="lightspace setup">复制</button>lightspace setup</div>
-          </article>
-          <article class="step-card">
-            <span class="step-num">03 · 开用</span>
-            <h3>说一句话</h3>
-            <p>在微信 ClawBot 里直接说，或者在终端里：</p>
-            <div class="code-block code-inline"><button class="copy-btn" type="button" data-copy="lightspace send &quot;帮我看看 app 的测试为什么挂了&quot;">复制</button>lightspace send "帮我看看 app 的测试为什么挂了"</div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="container">
-        <div class="quickstart">
-          <div>
-            <div class="section-kicker">Architecture</div>
-            <h2 class="cta-title">原生 CLI · 零侵入 · 为常驻而生</h2>
-            <p class="cta-desc">
-              主 Agent 和 Worker 都是原汁原味的 CLI，跑在 tmux 里，随时 <code>lightspace attach</code> 接管。
-              Light Space 只负责调度与传话：持久化队列、额度感知选型、原生 Hook 回传、安全热重启。
-            </p>
-            <div class="quickstart-cta">
-              <a class="btn btn-primary" href="./architecture.html">了解架构与设计理念</a>
-              <a class="btn btn-ghost" href="https://github.com/ninvfeng/lightspace/blob/main/docs/extending.md" target="_blank" rel="noopener">扩展开发文档</a>
-            </div>
-          </div>
-          <div class="arch arch-mini">
-            <div class="arch-row"><span class="arch-chip">微信 ClawBot</span><span class="arch-chip">终端 / 定时任务</span></div>
-            <div class="arch-arrow">▼</div>
-            <div class="arch-box arch-service"><div class="arch-title">主 Agent（Router）<small>统一入口 · 自动选模型</small></div></div>
-            <div class="arch-arrow">▼ 派活　　　▲ 结果经原生 Hook 回传</div>
-            <div class="arch-windows">
-              <div class="arch-win arch-worker"><b>w-app</b><span>Claude Code</span></div>
-              <div class="arch-win arch-worker"><b>w-site</b><span>CodeBuddy</span></div>
-              <div class="arch-win arch-worker"><b>w-api</b><span>Codex</span></div>
-            </div>
-          </div>
-        </div>
+        <p class="more"><a href="./features.html">看看还能做什么</a><a href="./architecture.html">它是怎么工作的</a></p>
       </div>
     </section>
   </main>
@@ -216,8 +123,9 @@
     <div class="container footer-inner">
       <div>© 2026 Light Space（轻空间）· MIT License</div>
       <div class="footer-links">
-        <a href="#quickstart">快速开始</a>
-        <a href="./architecture.html">架构与理念</a>
+        <a href="./">首页</a>
+        <a href="./features.html">功能</a>
+        <a href="./architecture.html">原理</a>
         <a href="https://github.com/ninvfeng/lightspace/tree/main/docs" target="_blank" rel="noopener">文档</a>
         <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
       </div>

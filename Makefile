@@ -26,4 +26,7 @@ deploy-site:
 	@$(MAKE) --no-print-directory verify-site
 
 verify-site:
-	@for p in "" architecture.html; do curl -s -o /dev/null -w "$(SITE_URL)$$p -> %{http_code} (%{time_total}s)\n" "$(SITE_URL)$$p"; done
+	@fail=0; for p in "" features.html architecture.html; do \
+		code=$$(curl -s -o /dev/null -w "%{http_code}" "$(SITE_URL)$$p"); echo "$(SITE_URL)$$p -> $$code"; \
+		[ "$$code" = 200 ] || fail=1; \
+	done; exit $$fail

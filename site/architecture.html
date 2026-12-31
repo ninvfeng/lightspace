@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080b11">
-  <title>架构与设计理念 — Light Space（轻空间）</title>
+  <title>工作原理 — Light Space（轻空间）</title>
   <meta name="description" content="Light Space 的设计理念与架构：一个入口、复用订阅、原生 CLI、零侵入、稳定常驻、渐进可扩展。一条消息如何从微信流转到项目 Worker 再回来。">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./styles.css">
@@ -16,15 +16,13 @@
   <header class="nav">
     <div class="container nav-inner">
       <a class="brand" href="./">
-        <img src="./favicon.svg" alt="Light Space">
+        <img src="./favicon.svg" alt="">
         <span>Light Space</span>
         <span class="brand-tag">轻空间</span>
       </a>
       <nav class="nav-links">
-        <a href="#principles">设计理念</a>
-        <a href="#journey">消息旅程</a>
-        <a href="#extend">扩展</a>
-        <a href="./#quickstart" class="keep-mobile">快速开始</a>
+        <a href="./features.html" class="keep-mobile">功能</a>
+        <a href="./architecture.html" aria-current="page" class="keep-mobile">原理</a>
         <a href="https://github.com/ninvfeng/lightspace" class="keep-mobile" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
@@ -114,7 +112,7 @@
         <div class="section-head">
           <div class="section-kicker">Message Journey</div>
           <h2>一条消息的旅程</h2>
-          <p>你在微信里说：「帮我修一下 app 的登录 bug」。</p>
+          <p>你在微信里说：「帮我修一下 app 的登录 bug」。首页说的「大管家」就是主 Agent，「帮手」就是 Worker。</p>
         </div>
         <ol class="timeline">
           <li><strong>入站</strong>内置 iLink 桥接长轮询收到消息（零依赖，凭证存放在实例私有目录）。</li>
@@ -180,52 +178,9 @@
       </div>
     </section>
 
-    <section id="decisions">
+    <section class="values">
       <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">Decisions</div>
-          <h2>已拍板决定</h2>
-          <p>只记你明确定下的规则，不记 Agent 的推断。</p>
-        </div>
-        <div class="features-grid">
-          <div class="feat-card"><h3>只附相关的</h3><p>按项目、任务内容和客户端筛选，限制条数与字数；只读查询不附带，同一窗口不重复附带。</p></div>
-          <div class="feat-card"><h3>中英两份文案</h3><p>Claude Worker 默认收到英文摘要，其他 Worker 默认收到中文，可用 <code>workerLanguage</code> 调整。</p></div>
-          <div class="feat-card"><h3>每日自动整理</h3><p>用 <code>lightspace schedules add-decisions-tidy</code> 开启，检查重复、冲突、过期与旧称；拿不准的交给你确认。</p></div>
-        </div>
-      </div>
-    </section>
-
-    <section id="extend">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">Extensibility</div>
-          <h2>四个扩展点</h2>
-          <p>按改动成本从低到高。详见 <a href="https://github.com/ninvfeng/lightspace/blob/main/docs/extending.md" target="_blank" rel="noopener">扩展开发文档</a>。</p>
-        </div>
-        <div class="features-grid features-4">
-          <div class="feat-card"><h3>模型策略</h3><p>编辑整机共用的 <code>~/.lightspace/models.json</code>：额度池、能力评分、避免清单，决定哪个模型干哪类活。</p></div>
-          <div class="feat-card"><h3>入站插件</h3><p>一个 <code>.mjs</code> 文件拦截微信快捷指令，直接回复、零 Token；可受控派发 Worker。</p></div>
-          <div class="feat-card"><h3>主 Agent 工具</h3><p>用 CLI 原生方式给主 Agent 加 MCP / Skill，Light Space 不做二次封装。</p></div>
-          <div class="feat-card"><h3>客户端适配器</h3><p>在 <code>src/clients.mjs</code> 加一个适配器：安装引导、登录检测、启动命令，即可接入新 CLI。</p></div>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="container">
-        <div class="quickstart">
-          <div>
-            <h2 class="cta-title">准备好了？</h2>
-            <p class="cta-desc">三步上手：安装、<code>lightspace setup</code>、说一句话。</p>
-            <div class="quickstart-cta">
-              <a class="btn btn-primary" href="./#quickstart">快速开始</a>
-              <a class="btn btn-ghost" href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub 仓库</a>
-            </div>
-          </div>
-          <div class="code-block"><button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash">复制</button>curl -fsSL https://raw.githubusercontent.com/ninvfeng/lightspace/main/install.sh | bash
-<span class="c-accent">lightspace setup</span>
-<span class="c-green">lightspace send "你好，介绍一下你能做什么"</span></div>
-        </div>
+        <p class="more"><a href="./#start">三步上手</a><a href="./features.html">全部功能</a><a href="https://github.com/ninvfeng/lightspace/blob/main/docs/architecture.md" target="_blank" rel="noopener">完整架构文档</a></p>
       </div>
     </section>
   </main>
@@ -235,7 +190,8 @@
       <div>© 2026 Light Space（轻空间）· MIT License</div>
       <div class="footer-links">
         <a href="./">首页</a>
-        <a href="./#quickstart">快速开始</a>
+        <a href="./features.html">功能</a>
+        <a href="./architecture.html">原理</a>
         <a href="https://github.com/ninvfeng/lightspace/tree/main/docs" target="_blank" rel="noopener">文档</a>
         <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
       </div>

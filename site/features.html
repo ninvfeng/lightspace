@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b11">
+  <title>功能 — Light Space（轻空间）</title>
+  <meta name="description" content="轻空间能做什么：微信派活、多项目同时推进、自动挑选 AI、记住你的规矩、定时任务、笔记，以及支持的 AI 工具和扩展方式。">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="./">
+        <img src="./favicon.svg" alt="">
+        <span>Light Space</span>
+        <span class="brand-tag">轻空间</span>
+      </a>
+      <nav class="nav-links">
+        <a href="./features.html" aria-current="page" class="keep-mobile">功能</a>
+        <a href="./architecture.html" class="keep-mobile">原理</a>
+        <a href="https://github.com/ninvfeng/lightspace" class="keep-mobile" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <h1 class="page-title">功能</h1>
+        <p class="hero-desc page-desc">大管家负责听你说话、安排事情；帮手负责在各个项目里干活。下面是它们能做的事，越往后越进阶。</p>
+      </div>
+    </section>
+
+    <section id="daily">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Daily</div>
+          <h2>平时怎么用</h2>
+          <p>直接说话就行，不用背命令。</p>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card"><h3>派活</h3><p>「帮我看看 app 的测试为什么挂了」。简单问题大管家直接答，要动手的交给对应项目的帮手。</p></div>
+          <div class="feat-card"><h3>定时任务</h3><p>「每天早上 8 点汇报昨天的变化」「半小时后提醒我」。重启后任务还在。</p></div>
+          <div class="feat-card"><h3>随手记</h3><p>发 <code>/note 内容</code>，只记下来，不派活。之后想处理，再跟它说。</p></div>
+          <div class="feat-card"><h3>收发文件</h3><p>在微信里发图片和文件给它；做好的图片和文件，它也能发回来。</p></div>
+          <div class="feat-card"><h3>纯文字回复</h3><p>回复按手机阅读排版，不会夹着一堆星号和井号。</p></div>
+          <div class="feat-card"><h3>随时接手</h3><p>在电脑上运行 <code>lightspace attach</code>，就能看到每个帮手正在做什么，可以直接插手。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tools">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">AI tools</div>
+          <h2>支持的 AI 工具</h2>
+          <p>直接用你电脑上已经登录的账号和订阅。</p>
+        </div>
+        <div class="table-wrap">
+          <table class="spec-table">
+            <thead><tr><th>工具</th><th>当大管家</th><th>当帮手</th><th>适合</th></tr></thead>
+            <tbody>
+              <tr><td>Claude Code</td><td>✓</td><td>✓</td><td>复杂的开发任务</td></tr>
+              <tr><td>OpenAI Codex</td><td>✓</td><td>✓</td><td>写复杂代码、重构、深度排查</td></tr>
+              <tr><td>Antigravity</td><td>✓</td><td>✓</td><td>日常主力，写作和开发都行</td></tr>
+              <tr><td>CodeBuddy</td><td>—</td><td>✓</td><td>常规改动和小任务，性价比高</td></tr>
+              <tr><td>Pi</td><td>仅终端对话</td><td>✓</td><td>接入第三方或自建的模型订阅</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">至少装好并登录一个就能用。运行 <code>lightspace doctor</code> 会列出每个工具的安装和登录方法。</p>
+      </div>
+    </section>
+
+    <section id="projects">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Projects</div>
+          <h2>多个项目，自动分配</h2>
+          <p>同一个项目的事按顺序做，不同项目的事同时做。</p>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card"><h3>按活挑 AI</h3><p>按任务类型给各个 AI 打分。你也可以点名：「用 Claude 做这个」。</p></div>
+          <div class="feat-card"><h3>看额度安排</h3><p>哪家用得太快就少派一点，快重置还有富余就多用一点。<code>lightspace quota</code> 可以查看。</p></div>
+          <div class="feat-card"><h3>越用越准</h3><p>哪个 AI 常做砸某类活，以后就少派给它。<code>lightspace why</code> 能查每次为什么这么选。</p></div>
+          <div class="feat-card"><h3>有事先问大管家</h3><p>帮手拿不准时先问大管家。删数据、花钱、对外发消息这类事，会来问你。</p></div>
+          <div class="feat-card"><h3>做完自动收工</h3><p>帮手默认空闲 1 小时后关闭窗口，下次有活再打开。时间可以改，也可以关掉这个功能。</p></div>
+          <div class="feat-card"><h3>多套互不影响</h3><p>工作和个人可以各开一套，用不同的微信账号和项目，共用一份 AI 分配规则。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="decisions">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Decisions</div>
+          <h2>记住你定过的规矩</h2>
+          <p>只记你明确拍板的，不记 AI 自己猜的。</p>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card"><h3>只在相关时提醒</h3><p>干活时只带上和这件事有关的几条，不会每次都念一遍。</p></div>
+          <div class="feat-card"><h3>中英两份</h3><p>Claude 默认收到英文版，其他 AI 默认收到中文版，可以调整。</p></div>
+          <div class="feat-card"><h3>每日整理</h3><p>运行 <code>lightspace schedules add-decisions-tidy</code> 开启，每天检查重复、冲突和过期的规矩。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="always-on">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Always on</div>
+          <h2>一直开着也放心</h2>
+          <p>适合放在一台常开的电脑上。</p>
+        </div>
+        <div class="features-grid">
+          <div class="feat-card"><h3>更新不打断</h3><p>升级或改完设置后运行 <code>lightspace reload</code>，对话和正在干的活都保留。</p></div>
+          <div class="feat-card"><h3>出错自己恢复</h3><p>意外退出会自动重新启动，没处理完的消息还在。</p></div>
+          <div class="feat-card"><h3>AI 工具更新不卡住</h3><p>Codex 启动时弹出更新提示，默认跳过；设置好更新命令后，会先更新再接着干。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="extend">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Extend</div>
+          <h2>按自己的需要改</h2>
+          <p>从简单到复杂，详见<a href="https://github.com/ninvfeng/lightspace/blob/main/docs/extending.md" target="_blank" rel="noopener">扩展开发文档</a>。</p>
+        </div>
+        <div class="features-grid features-4">
+          <div class="feat-card"><h3>调整 AI 分配</h3><p>改 <code>~/.lightspace/models.json</code>，决定哪类活交给谁。</p></div>
+          <div class="feat-card"><h3>加微信快捷指令</h3><p>写一个小插件，直接回复固定指令，不消耗 AI 额度。</p></div>
+          <div class="feat-card"><h3>给大管家加工具</h3><p>用 AI 工具自带的方式添加 MCP 或 Skill，不用改轻空间。</p></div>
+          <div class="feat-card"><h3>接入新的 AI 工具</h3><p>在 <code>src/clients.mjs</code> 里补一段安装、登录和启动的说明。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="values">
+      <div class="container">
+        <p class="more"><a href="./#start">三步上手</a><a href="./architecture.html">它是怎么工作的</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 Light Space（轻空间）· MIT License</div>
+      <div class="footer-links">
+        <a href="./">首页</a>
+        <a href="./features.html">功能</a>
+        <a href="./architecture.html">原理</a>
+        <a href="https://github.com/ninvfeng/lightspace/tree/main/docs" target="_blank" rel="noopener">文档</a>
+        <a href="https://github.com/ninvfeng/lightspace" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

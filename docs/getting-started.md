@@ -7,8 +7,21 @@
 | 依赖 | 说明 |
 | --- | --- |
 | Node.js ≥ 24 | Light Space 是零依赖的纯 ESM，无需 `npm install` |
+| flock | 防止重复启动；Linux 一般自带，macOS 用 `brew install flock` 安装 |
 | tmux | 所有 Agent 都运行在一个常驻 tmux 会话里，随时可以接管 |
 | 至少一个 AI Agent CLI | `claude`（Claude Code）、`codex`（OpenAI Codex CLI）、`agy`（Antigravity CLI）、`codebuddy`、`pi` 任选；**复用你已有的订阅，不需要额外 API Key** |
+
+### 支持的 AI CLI
+
+| CLI | 主 Agent | Worker | 说明 |
+| --- | :---: | :---: | --- |
+| [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) `claude` | ✓ | ✓ | 原生 Hook + MCP，复杂研发首选 |
+| [OpenAI Codex CLI](https://developers.openai.com/codex/cli) `codex` | ✓ | ✓ | 原生 Hook + MCP，复杂实现、重构与深度排查 |
+| Antigravity CLI `agy` | ✓ | ✓ | 原生 Hook + MCP |
+| CodeBuddy Code `codebuddy` | | ✓ | 高性价比，常规改动与小任务 |
+| Pi Coding Agent `pi` | 基础 | ✓ | 聚合第三方 / 自建模型订阅 |
+
+还没装？`lightspace doctor` 会列出每个 CLI 的安装命令和登录方式。想接入别的 CLI，见[扩展开发](extending.md#5-接入新的-ai-cli客户端适配器)。
 
 > 微信是可选的。不绑微信也能在终端里完整使用。
 
@@ -75,6 +88,22 @@ lightspace attach        # 进入 tmux：panel 面板 / router 主 Agent / w-<�
 主 Agent 按纯文本风格回复；万一带了 Markdown，发送前也会清理掉加粗、标题、代码围栏等标记，链接和路径保留。
 
 想知道运行状态，直接问主 Agent「现在什么状态」即可（它会调用 `space_status`）。
+
+### 常用命令
+
+```bash
+lightspace                # 启动并进入工作台（首次运行自动进入 setup）
+lightspace doctor         # 环境体检：依赖、CLI 安装与登录状态、微信，给出修复命令
+lightspace send "<消息>"   # 从终端给主 Agent 发消息
+lightspace attach         # 进入 tmux：panel 面板 / router 主 Agent / w-<项目> Worker
+lightspace status         # 服务、主 Agent、微信、项目与任务状态
+lightspace weixin bind    # 扫码绑定（或重新绑定）微信 ClawBot
+lightspace quota          # 各订阅的额度节奏
+lightspace clients        # 各 CLI 的更新配置与最近一次更新结果
+lightspace reload         # 安全热重启（保留会话、上下文与运行中的 Worker）
+lightspace down           # 停止服务
+lightspace --help         # 全部命令（笔记、已拍板决定、定时任务、额度、多实例…）
+```
 
 ## 4. 检查与排错：`lightspace doctor`
 

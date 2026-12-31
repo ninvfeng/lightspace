@@ -20,6 +20,7 @@
 
 ### 4. 零侵入、零污染
 
+- 零依赖、本地运行：纯 Node.js + tmux，没有数据库、没有 Docker、没有云端中转；微信桥接与二维码也是内置的。
 - Light Space 只在**自己启动的窗口**里生效：MCP 工具与 Hook 严格按 `LIGHTSPACE_ROLE` 门控，你平时单独打开的 `claude` / `codex` / `agy` 完全不受影响。
 - Claude Code 的 Hook 与 MCP 通过启动参数（`--settings` / `--mcp-config`）注入到单个窗口，不写全局配置。
 - Codex 的 MCP 同样按窗口挂载；Hook 幂等写入 `~/.codex/hooks.json` 并保留已有条目，非 Light Space 会话立即退出。
