@@ -21,6 +21,7 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
   "workspace": "/home/me/code",          // 主 Agent 的启动目录
   "tmuxSession": "lightspace-main",
   "maxWorkers": 3,                        // 跨项目并行上限（同项目始终串行）
+  "workerIdleTimeoutMs": 3600000,         // 空闲 Worker 自动关窗时长（ms，默认 1 小时；设 0 或 false 禁用）
   "proxy": "",                            // 可选：给所有 CLI 注入 HTTP(S)_PROXY
   "noProxy": "localhost,127.0.0.1,::1",
   "router": {
@@ -31,6 +32,10 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
     "autoCompactTokens": 120000           // 达到阈值自动压缩上下文
   },
   "workerDefaults": { "client": "auto", "model": null },   // auto = 按 models.json 动态选型
+  "workerLanguage": { "claude": "en" },    // 附给 Worker 的约定用哪种语言（未列出的客户端为中文）
+  "clientUpdates": {                      // 可选：Worker 启动遇到更新菜单时执行的命令；不配置则跳过更新
+    "codex": { "command": "npm install -g @openai/codex", "timeoutMs": 300000, "fallback": "skip" }
+  },
   "weixin": {
     "enabled": true,
     "stateDir": "/home/me/.lightspace/instances/main/state/weixin",
@@ -44,6 +49,8 @@ Light Space 的每一层都有明确的扩展点。按「改动成本」从低�
 ```
 
 > 项目也可以直接让主 Agent 注册：「把 ~/code/app 注册为项目 app」。运行期注册的项目保存在 `state/projects.json`，优先级高于配置文件中的 `projects`。
+
+`clientUpdates.<client>` 字段：`command` 由你指定（也可直接写成字符串）；`enabled: false` 只关闭自动触发，仍可手动运行 `lightspace clients update <client>`；`fallback` 为 `skip`（更新失败则跳过更新继续任务，默认）或 `fail`（任务失败）。更新菜单目前只识别 Codex，其他 CLI 可手动更新。`lightspace clients` 查看状态。
 
 环境变量覆盖：`LIGHTSPACE_CLAUDE_BIN` / `LIGHTSPACE_AGY_BIN` / `LIGHTSPACE_CODEX_BIN` / `LIGHTSPACE_CODEBUDDY_BIN` / `LIGHTSPACE_PI_BIN`（CLI 可执行文件路径）、`LIGHTSPACE_INSTANCES_FILE`（注册表路径）、`LIGHTSPACE_USER_HOME`（默认 `~/.lightspace`）、`LIGHTSPACE_WEIXIN_BRIDGE`（外部微信桥接目录）。
 
@@ -159,7 +166,7 @@ export default function createEchoPlugin(options = {}) {
 | `space_schedule` | 持久化定时任务（cron / 单次） |
 | `weixin_send_file` | 把本地图片 / 文件发到微信 |
 
-想让主 Agent 拥有更多能力（数据库、浏览器、内部系统……），直接用 CLI 原生方式给它加 MCP 或 Skill 即可——主 Agent 就是一个普通的 `claude` / `agy` 会话，Light Space 不做二次封装。Worker 同理：它们读取各自项目目录下的 `AGENTS.md` / `AGENTS.md` 等原生配置。
+想让主 Agent 拥有更多能力（数据库、浏览器、内部系统……），直接用 CLI 原生方式给它加 MCP 或 Skill 即可——主 Agent 就是一个普通的 `claude` / `codex` / `agy` 会话，Light Space 不做二次封装。Worker 同理：它们读取各自项目目录下的 `AGENTS.md` 等原生配置。
 
 ---
 
